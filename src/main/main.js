@@ -1481,7 +1481,7 @@ celular.configurar({
   escritorioCortar: () => escritorio.terminar('cortado desde el celular'),
   abrirEnPC: async (ruta) => { const e = await shell.openPath(ruta); if (e) throw new Error(e); return 'Lo abrí en la PC.'; },
   guardadoEnPC: (ruta, quien) => { const texto = `${quien.nombre || 'El celular'} dejó "${require('path').basename(ruta)}" en la PC.`; historial.terminar(historial.empezar('Archivo desde el celular', 'celular'), { respuesta: texto }); if (notch && !notch.isDestroyed()) notch.webContents.send('decir', { texto, voz: false }); },
-  acceso: (tipo, quien, res) => { const fin = acceso.abrir(tipo, quien, res ? () => !res.destroyed && !res.writableFinished : null); return () => { fin(); acceso.pulso(tipo, quien, 6000); }; },
+  acceso: (tipo, quien, res) => { const fin = acceso.abrir(tipo, quien, res ? acceso.conDatos(res) : null); return () => { fin(); acceso.pulso(tipo, quien, 6000); }; },
   remoto: async (o, quien) => {
     acceso.pulso('control', (quien && quien.nombre) || 'El celular', 6000);
     const r = await remoto.hacer(o);
@@ -1501,7 +1501,7 @@ celular.configurar({
     if (enCasa && (!antes || !antes.enCasa || Date.now() - antes.cuando > 2 * 3600000)) return { hechas: await disparadores.evento('llegar', `llegaste a casa (${quien.nombre || 'celular'})`) };
     return { hechas: [] };
   },
-  camara: (res, opciones, quien) => { res.once('close', acceso.abrir('camara', (quien && quien.nombre) || 'El celular', () => !res.destroyed && !res.writableFinished)); return camara.mirar(res, opciones, quien && quien.nombre ? `"${quien.nombre}"` : 'Un celular'); },
+  camara: (res, opciones, quien) => { res.once('close', acceso.abrir('camara', (quien && quien.nombre) || 'El celular', acceso.conDatos(res, 8000))); return camara.mirar(res, opciones, quien && quien.nombre ? `"${quien.nombre}"` : 'Un celular'); },
   pc: pcParaCelular,
   inicio: inicioParaCelular,
   avisos: avisosParaCelular,

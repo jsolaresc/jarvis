@@ -3234,10 +3234,22 @@ prueba('acceso: marca quién ve la pantalla, la cámara, maneja la PC o está co
   let sigue = true;
   acceso.abrir('pantalla', 'Xiaomi', () => sigue);
   acceso.abrir('archivos', 'Xiaomi'); // sin forma de saber si sigue: solo se va con su cierre o con Cortar
+  acceso.resumen();
   assert.strictEqual(acceso.repasar(), false);
   sigue = false;
   assert.strictEqual(acceso.repasar(), true);
   assert.deepStrictEqual(acceso.resumen(), { archivos: ['Xiaomi'] });
+  // Una conexión abierta sin datos (video en pausa, Tailscale que la deja abierta) deja de contar al rato.
+  const sock = { bytesRead: 10, bytesWritten: 100 };
+  const res = { destroyed: false, writableFinished: false, socket: sock };
+  const vivo = acceso.conDatos(res, 80);
+  assert.strictEqual(vivo(), true);
+  await new Promise((r) => setTimeout(r, 120));
+  assert.strictEqual(vivo(), false, 'quieta: no cuenta');
+  sock.bytesWritten += 5000;
+  assert.strictEqual(vivo(), true, 'vuelven a pasar datos: cuenta de nuevo');
+  res.writableFinished = true;
+  assert.strictEqual(vivo(), false);
   acceso.limpiar();
   assert.deepStrictEqual(acceso.resumen(), {});
 });

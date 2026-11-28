@@ -58,6 +58,9 @@ jarvis.escuchar('escritorio:oferta', async (o) => {
   pc.onconnectionstatechange = () => {
     if (!conexion || conexion.pc !== pc) return;
     if (pc.connectionState === 'failed') cortar('no se pudo conectar');
+    // Si el celular desaparece (cerraste la app, se fue la señal) y no vuelve en 20 s, se corta del lado de la PC.
+    clearTimeout(conexion.perdida);
+    if (pc.connectionState === 'disconnected') conexion.perdida = setTimeout(() => { if (conexion && conexion.pc === pc && pc.connectionState !== 'connected') cortar('se perdió la conexión'); }, 20000);
     if (pc.connectionState === 'closed') cortar('');
   };
   try {

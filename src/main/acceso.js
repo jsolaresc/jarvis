@@ -28,29 +28,41 @@ function pulso(tipo, quien = 'El celular', ms = 8000) {
   pulsos.set(k, setTimeout(() => { pulsos.delete(k); activos.delete(k); avisar(); }, ms));
 }
 
-// Cada tanto se fija que lo abierto siga pasando.
+// Cada tanto se fija que lo abierto siga pasando: lo que no pasa (una conexión abierta sin datos, una sesión que ya
+// terminó) no se muestra, y si después vuelve a pasar, vuelve a aparecer.
 let repaso = null;
+let ultimoResumen = '';
+const sigue = (a) => { if (!a.vivo) return true; try { return !!a.vivo(); } catch { return false; } };
 function repasar() {
-  let cambio = false;
-  for (const [k, a] of activos) {
-    if (typeof k === 'string' || !a.vivo) continue;
-    let sigue = true;
-    try { sigue = !!a.vivo(); } catch { sigue = false; }
-    if (!sigue) { activos.delete(k); cambio = true; }
-  }
+  const antes = ultimoResumen;
+  const cambio = JSON.stringify(resumen()) !== antes;
   if (cambio) avisar();
-  if (![...activos.keys()].some((k) => typeof k !== 'string')) { clearInterval(repaso); repaso = null; }
+  if (![...activos.values()].some((a) => a.vivo)) { clearInterval(repaso); repaso = null; }
   return cambio;
 }
-function repasoEnMarcha() { if (repaso) return; repaso = setInterval(repasar, 5000); if (repaso.unref) repaso.unref(); }
+function repasoEnMarcha() { if (repaso) return; repaso = setInterval(repasar, 4000); if (repaso.unref) repaso.unref(); }
 // "Cortar" desde la PC: además de cortar cada cosa, no queda ninguna marca colgada.
 function limpiar() { const habia = activos.size > 0; activos.clear(); for (const r of pulsos.values()) clearTimeout(r); pulsos.clear(); if (habia) avisar(); }
 
 // { pantalla: ['Moto g84'], camara: [...], control: [...], archivos: [...] } solo con lo que está pasando ahora.
 function resumen() {
   const r = {};
-  for (const a of activos.values()) (r[a.tipo] = r[a.tipo] || new Set()).add(a.quien);
-  return Object.fromEntries(Object.entries(r).map(([k, v]) => [k, [...v]]));
+  for (const a of activos.values()) if (sigue(a)) (r[a.tipo] = r[a.tipo] || new Set()).add(a.quien);
+  const fuera = Object.fromEntries(Object.entries(r).map(([k, v]) => [k, [...v]]));
+  ultimoResumen = JSON.stringify(fuera);
+  return fuera;
 }
 
-module.exports = { configurar, abrir, pulso, resumen, repasar, limpiar };
+// Para conexiones HTTP: cuenta como "pasando" solo si se movieron datos hace poco (un video en pausa o una conexión que un
+// intermediario, como Tailscale, deja abierta después de cerrar la app, no es alguien accediendo).
+function conDatos(res, quieto = 15000) {
+  let antes = -1; let ultimo = Date.now();
+  return () => {
+    if (res.destroyed || res.writableFinished) return false;
+    const s = res.socket; const n = s ? (s.bytesRead || 0) + (s.bytesWritten || 0) : 0;
+    if (n !== antes) { antes = n; ultimo = Date.now(); }
+    return Date.now() - ultimo < quieto;
+  };
+}
+
+module.exports = { configurar, abrir, pulso, resumen, repasar, limpiar, conDatos };
