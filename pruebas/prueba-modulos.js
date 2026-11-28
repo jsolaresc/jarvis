@@ -2177,6 +2177,12 @@ prueba('clips: renombrar y recortar un clip guardado (clip nuevo, reemplazo y so
     const mont = await clips.recortar(nuevo1, { desde: 0, hasta: 3, edicion: { tramos: [{ fuente: nuevo1, desde: 1, hasta: 3, velocidad: 2 }, { fuente: rec.archivo, desde: 0, hasta: 1, mudo: true }, { fuente: nuevo1, desde: 1, hasta: 3, velocidad: 2 }], formato: 'vertical', capas: [{ png: pngDatos, desde: 0.5, hasta: 2 }], fundido: true } });
     assert.ok(Math.abs(largo(mont.archivo) - 3) < 0.4, `montaje dura ${largo(mont.archivo)}`);
     assert.match(String(spawnSync('ffmpeg', ['-hide_banner', '-i', mont.archivo]).stderr), /202x360/);
+    // Encuadre a mano (cualquier recuadro, sirve igual con videos verticales): la mitad de abajo, centrada → 320x180.
+    const libre = await clips.recortar(nuevo1, { desde: 0, hasta: 2, edicion: { tramos: [{ fuente: nuevo1, desde: 0, hasta: 2 }], formato: 'libre', recorte: { x: 0.25, y: 0.5, w: 0.5, h: 0.5 } } });
+    assert.match(String(spawnSync('ffmpeg', ['-hide_banner', '-i', libre.archivo]).stderr), /320x180/);
+    assert.strictEqual(clips._pruebas.recorteValido({ x: 0, y: 0, w: 1, h: 1 }), null, 'el cuadro entero no recorta');
+    assert.strictEqual(clips._pruebas.recorteValido({ x: 0.9, y: 0, w: 0.5, h: 1 }).w.toFixed(2), '0.10', 'no se sale del cuadro');
+    fs.unlinkSync(libre.archivo);
     await assert.rejects(() => clips.recortar(nuevo1, { desde: 0, hasta: 3, edicion: { tramos: [{ fuente: '/etc/passwd', desde: 0, hasta: 1 }] } }), /ya no está en la carpeta/);
     await assert.rejects(() => clips.recortar(nuevo1, { desde: 0, hasta: 3, edicion: { tramos: [] } }), /sin pedazos/);
     assert.ok(!fs.readdirSync(require('os').tmpdir()).some((n) => n.startsWith('jarvis-capas-')), 'no quedan capas temporales');

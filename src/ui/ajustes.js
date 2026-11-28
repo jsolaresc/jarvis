@@ -852,7 +852,7 @@ function editorDeClip() {
   const MIN = 0.5;
   // La edición: los pedazos (de este clip u otros, en orden, repetibles), formato, textos/recuadros y fundido.
   // La línea de tiempo y las manijas muestran el pedazo elegido (y el video, su clip).
-  const nuevaEdicion = () => ({ tramos: [], sel: 0, formato: 'original', encuadre: 0.5, capas: [], fundido: false });
+  const nuevaEdicion = () => ({ tramos: [], sel: 0, formato: 'original', recorte: null, capas: [], fundido: false });
   const E = nuevaEdicion();
   let fuente = ed.archivo;
   const mensaje = h('div', { class: 'nota', style: 'min-height:20px' });
@@ -1092,23 +1092,90 @@ function editorDeClip() {
   // ---- Panel "Edición": pedazos (cortar, copiar/pegar, mover, de otros clips), velocidad, sonido, formato, textos y recuadros ----
   var marcasTramos = h('div', { class: 'lt-quitar lt-tramos' });
   pista.append(marcasTramos);
-  const mascara = h('div', { class: 'mascara-formato', hidden: true }, h('i', { class: 'mf-izq' }), h('i', { class: 'mf-marco' }), h('i', { class: 'mf-der' }));
-  // El rectángulo del video que queda (sobre el video tal como se ve, object-fit: contain), en píxeles de la pantalla.
-  const marcoVisible = () => {
+  // Formato: un recuadro sobre el video (fracciones del cuadro original: x, y, w, h) que se arrastra y se estira.
+  // Con una proporción fija (16:9, 9:16, 1:1, 4:5) las esquinas la mantienen; en "Libre" se estira para cualquier lado.
+  const PROPORCIONES = { '16:9': 16 / 9, '9:16': 9 / 16, '1:1': 1, '4:5': 4 / 5 };
+  const ASAS = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
+  const marcoEl = h('i', { class: 'mf-marco', title: 'Arrastrá para mover el encuadre; las esquinas cambian el tamaño' }, ASAS.map((a) => h('b', { class: `mf-asa mf-${a}`, 'data-asa': a })));
+  const mascara = h('div', { class: 'mascara-formato', hidden: true }, h('i', { class: 'mf-arr' }), h('i', { class: 'mf-aba' }), h('i', { class: 'mf-izq' }), h('i', { class: 'mf-der' }), marcoEl);
+  // Dónde se ve la imagen dentro del reproductor (object-fit: contain), en píxeles.
+  const imagenVisible = () => {
     if (!video.videoWidth) return null;
     const caja = video.getBoundingClientRect(); const vr = video.videoWidth / video.videoHeight; const cr = caja.width / caja.height;
     const ancho = vr > cr ? caja.width : caja.height * vr; const alto = vr > cr ? caja.width / vr : caja.height;
-    const proporcion = E.formato === 'vertical' ? 9 / 16 : E.formato === 'cuadrado' ? 1 : ancho / alto;
-    const anchoMarco = Math.min(ancho, alto * proporcion);
-    return { x: (caja.width - ancho) / 2 + (ancho - anchoMarco) * E.encuadre, y: (caja.height - alto) / 2, w: anchoMarco, h: alto };
+    return { ox: (caja.width - ancho) / 2, oy: (caja.height - alto) / 2, ancho, alto };
+  };
+  // El recuadro más grande con esa proporción, centrado.
+  const recorteCentrado = (prop) => {
+    const vw = video.videoWidth || 1920; const vh = video.videoHeight || 1080;
+    const w = Math.min(vw, vh * prop); const hh = w / prop;
+    return { x: (1 - w / vw) / 2, y: (1 - hh / vh) / 2, w: w / vw, h: hh / vh };
+  };
+  function elegirFormato(f) {
+    E.formato = f;
+    if (f === 'original') E.recorte = null;
+    else if (PROPORCIONES[f]) E.recorte = recorteCentrado(PROPORCIONES[f]);
+    else if (!E.recorte) E.recorte = { x: 0.1, y: 0.1, w: 0.8, h: 0.8 };
+  }
+  // El rectángulo del video que queda, en píxeles de la pantalla (relativo al reproductor).
+  const marcoVisible = () => {
+    const iv = imagenVisible();
+    if (!iv) return null;
+    const r = E.formato !== 'original' && E.recorte ? E.recorte : { x: 0, y: 0, w: 1, h: 1 };
+    return { x: iv.ox + r.x * iv.ancho, y: iv.oy + r.y * iv.alto, w: r.w * iv.ancho, h: r.h * iv.alto };
   };
   const pintarMascara = () => {
     const m = marcoVisible();
     if (E.formato === 'original' || !m) { mascara.hidden = true; return; }
     mascara.hidden = false;
+    mascara.dataset.libre = String(!PROPORCIONES[E.formato]);
     mascara.style.setProperty('--x', `${m.x}px`); mascara.style.setProperty('--w', `${m.w}px`);
     mascara.style.setProperty('--top', `${m.y}px`); mascara.style.setProperty('--h', `${m.h}px`);
   };
+  marcoEl.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || !E.recorte) return;
+    e.preventDefault(); e.stopPropagation();
+    const iv = imagenVisible(); if (!iv) return;
+    const asa = e.target.dataset && e.target.dataset.asa || '';
+    const prop = PROPORCIONES[E.formato] ? PROPORCIONES[E.formato] * (video.videoHeight / video.videoWidth) : 0; // w/h en fracciones
+    const r0 = { ...E.recorte }; const x0 = e.clientX; const y0 = e.clientY;
+    const MIN = 0.06;
+    guardarPaso();
+    try { marcoEl.setPointerCapture(e.pointerId); } catch {}
+    const mover = (ev) => {
+      const dx = (ev.clientX - x0) / iv.ancho; const dy = (ev.clientY - y0) / iv.alto;
+      let { x, y, w, h: hh } = r0;
+      if (!asa) { x = Math.max(0, Math.min(1 - w, r0.x + dx)); y = Math.max(0, Math.min(1 - hh, r0.y + dy)); }
+      else {
+        const izq = asa.includes('w'); const der = asa.includes('e'); const arr = asa.includes('n'); const aba = asa.includes('s');
+        let L = r0.x; let R = r0.x + r0.w; let T = r0.y; let B = r0.y + r0.h;
+        if (izq) L = Math.max(0, Math.min(R - MIN, L + dx));
+        if (der) R = Math.min(1, Math.max(L + MIN, R + dx));
+        if (arr) T = Math.max(0, Math.min(B - MIN, T + dy));
+        if (aba) B = Math.min(1, Math.max(T + MIN, B + dy));
+        if (prop && (izq || der) && (arr || aba)) {
+          // Proporción fija: manda el lado que más se movió y el otro se acomoda; si no entra, se achica.
+          let nw = R - L; let nh = B - T;
+          if (Math.abs(dx) * iv.ancho >= Math.abs(dy) * iv.alto) nh = nw / prop; else nw = nh * prop;
+          const maxW = izq ? r0.x + r0.w : 1 - r0.x; const maxH = arr ? r0.y + r0.h : 1 - r0.y;
+          if (nw > maxW) { nw = maxW; nh = nw / prop; }
+          if (nh > maxH) { nh = maxH; nw = nh * prop; }
+          if (nw < MIN) { nw = MIN; nh = nw / prop; }
+          L = izq ? r0.x + r0.w - nw : r0.x; R = L + nw;
+          T = arr ? r0.y + r0.h - nh : r0.y; B = T + nh;
+        }
+        x = L; y = T; w = R - L; hh = B - T;
+      }
+      E.recorte = { x, y, w, h: hh };
+      pintarMascara(); pintarCapas();
+    };
+    const soltar = () => {
+      marcoEl.removeEventListener('pointermove', mover); marcoEl.removeEventListener('pointerup', soltar); marcoEl.removeEventListener('pointercancel', soltar);
+      if (JSON.stringify(E.recorte) === JSON.stringify(r0)) deshechos.pop(); // fue solo un clic
+      pintarEdicion();
+    };
+    marcoEl.addEventListener('pointermove', mover); marcoEl.addEventListener('pointerup', soltar); marcoEl.addEventListener('pointercancel', soltar);
+  });
   // Tiempo en el clip editado (lo que va a durar): sirve para los textos y recuadros.
   const durDe = (x) => (x.hasta - x.desde) / x.velocidad;
   function largoTotal() { return E.tramos.reduce((t, x) => t + durDe(x), 0); }
@@ -1175,7 +1242,7 @@ function editorDeClip() {
   video.addEventListener('pointerdown', () => { if (capaSel !== -1) { capaSel = -1; pintarCapas(); pintarEdicion(); } });
   // Deshacer lo editado (Ctrl+Z): pedazos, velocidad, formato, textos y recuadros.
   const deshechos = [];
-  const foto = () => JSON.stringify({ tramos: E.tramos, sel: E.sel, formato: E.formato, encuadre: E.encuadre, capas: E.capas, fundido: E.fundido });
+  const foto = () => JSON.stringify({ tramos: E.tramos, sel: E.sel, formato: E.formato, recorte: E.recorte, capas: E.capas, fundido: E.fundido });
   function guardarPaso() { const f = foto(); if (deshechos[deshechos.length - 1] !== f) deshechos.push(f); if (deshechos.length > 60) deshechos.shift(); }
   async function deshacerEdicion() {
     const f = deshechos.pop();
@@ -1218,10 +1285,12 @@ function editorDeClip() {
     if (E.capas.length) {
       const md = await pedir('clips:medidas', ed.archivo);
       const H = Math.round((md.alto || 1080) / 2) * 2; const W0 = Math.round((md.ancho || 1920) / 2) * 2;
-      const W = E.formato === 'vertical' ? Math.floor((H * 9) / 16 / 2) * 2 : E.formato === 'cuadrado' ? Math.floor(H / 2) * 2 : W0;
-      capas = E.capas.map((c) => ({ png: dibujarCapa(c, W, H), desde: c.desde, hasta: c.hasta }));
+      const r = E.formato !== 'original' && E.recorte ? E.recorte : null;
+      // El mismo tamaño que deja el recorte de ffmpeg (trunc(iw*w/2)*2).
+      const W = r ? Math.trunc((W0 * r.w) / 2) * 2 : W0; const Hc = r ? Math.trunc((H * r.h) / 2) * 2 : H;
+      capas = E.capas.map((c) => ({ png: dibujarCapa(c, W, Hc), desde: c.desde, hasta: c.hasta }));
     }
-    return { tramos: E.tramos.map(({ fuente: f, desde, hasta, velocidad, mudo }) => ({ fuente: f, desde, hasta, velocidad, mudo })), formato: E.formato, encuadre: E.encuadre, fundido: E.fundido, capas };
+    return { tramos: E.tramos.map(({ fuente: f, desde, hasta, velocidad, mudo }) => ({ fuente: f, desde, hasta, velocidad, mudo })), formato: E.formato, recorte: E.formato !== 'original' ? E.recorte : null, fundido: E.fundido, capas };
   }
   // En la línea de tiempo: los otros pedazos que salen de este mismo clip (el elegido es el que tiene manijas).
   var tiras = h('div', { class: 'tiras', role: 'listbox', 'aria-label': 'Pedazos del clip, en orden' });
@@ -1285,7 +1354,7 @@ function editorDeClip() {
     const cambio = (fn) => () => { guardarPaso(); fn(); refrescar(); pintarEdicion(); };
     const seg = (opciones, valor, alElegir, etiqueta) => h('div', { class: 'segmentado chico', role: 'radiogroup', 'aria-label': etiqueta }, opciones.map(([v, t]) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(v === valor), class: v === valor ? 'on' : '', onclick: cambio(() => alElegir(v)) }, t)));
     const nTextos = E.capas.filter((c) => c.tipo === 'texto').length; const nCuadros = E.capas.length - nTextos;
-    const resumenEd = [varios ? `${E.tramos.length} pedazos` : '', E.tramos.some((y) => y.velocidad !== 1) ? 'velocidad' : '', E.tramos.some((y) => y.mudo) ? 'sin sonido' : '', E.formato !== 'original' ? (E.formato === 'vertical' ? 'vertical 9:16' : 'cuadrado') : '',
+    const resumenEd = [varios ? `${E.tramos.length} pedazos` : '', E.tramos.some((y) => y.velocidad !== 1) ? 'velocidad' : '', E.tramos.some((y) => y.mudo) ? 'sin sonido' : '', E.formato !== 'original' ? (E.formato === 'libre' ? 'recortado' : E.formato) : '',
       nTextos ? `${nTextos} ${nTextos === 1 ? 'texto' : 'textos'}` : '', nCuadros ? `${nCuadros} ${nCuadros === 1 ? 'recuadro' : 'recuadros'}` : '', E.fundido ? 'fundido' : ''].filter(Boolean).join(' · ');
     const otros = (clipsGuardados || []).filter((c) => c.archivo !== ed.archivo && /\.(mp4|webm|mkv|mov)$/i.test(c.archivo || c.nombre || '')).slice(0, 80);
     const total = largoTotal();
@@ -1339,8 +1408,10 @@ function editorDeClip() {
       h('div', { class: 'pe-bloque' },
         h('span', { class: 'et' }, 'Formato'),
         h('div', { class: 'fila' },
-          seg([['original', 'Original'], ['vertical', 'Vertical 9:16'], ['cuadrado', 'Cuadrado']], E.formato, (v) => { E.formato = v; }, 'Formato'),
-          E.formato !== 'original' ? h('label', { class: 'fila encuadre' }, h('span', { class: 'nota' }, 'Encuadre'), h('input', { type: 'range', min: 0, max: 1, step: 0.01, value: E.encuadre, 'aria-label': 'Encuadre de izquierda a derecha', onpointerdown: () => guardarPaso(), oninput: (e) => { E.encuadre = Number(e.target.value); pintarMascara(); pintarCapas(); } })) : null)),
+          seg([['original', 'Original'], ['libre', 'Libre'], ['16:9', '16:9'], ['9:16', '9:16'], ['1:1', '1:1'], ['4:5', '4:5']], E.formato, elegirFormato, 'Formato')),
+        E.formato !== 'original' ? h('div', { class: 'fila' },
+          h('span', { class: 'nota' }, PROPORCIONES[E.formato] ? 'Arrastrá el recuadro sobre el video; las esquinas lo agrandan.' : 'Arrastrá el recuadro y sus bordes sobre el video.'),
+          PROPORCIONES[E.formato] ? boton('Centrar', cambio(() => elegirFormato(E.formato)), 'chico') : null) : null),
       // Textos y recuadros
       h('div', { class: 'pe-bloque' },
         h('div', { class: 'fila' },

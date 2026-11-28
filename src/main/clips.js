@@ -709,7 +709,26 @@ function partesQueQuedan(desde, hasta, quitar = []) {
   return partes;
 }
 const VELOCIDADES = [0.5, 0.75, 1, 1.25, 1.5, 2];
-function edicionSimple(ed = {}) { return !(ed.quitar && ed.quitar.length) && (!ed.formato || ed.formato === 'original') && (!ed.velocidad || Number(ed.velocidad) === 1); }
+function edicionSimple(ed = {}) { return !(ed.quitar && ed.quitar.length) && (!ed.formato || ed.formato === 'original') && !recorteValido(ed.recorte) && (!ed.velocidad || Number(ed.velocidad) === 1); }
+// El encuadre elegido a mano (fracciones del cuadro: x, y, w, h). Si es inválido, se ignora.
+function recorteValido(r) {
+  if (!r || typeof r !== 'object') return null;
+  const n = (v) => Number(v);
+  const x = Math.max(0, Math.min(0.95, n(r.x))); const y = Math.max(0, Math.min(0.95, n(r.y)));
+  const w = Math.min(1 - x, n(r.w)); const h = Math.min(1 - y, n(r.h));
+  if (![x, y, w, h].every(Number.isFinite) || w < 0.04 || h < 0.04) return null;
+  if (x === 0 && y === 0 && w >= 0.999 && h >= 0.999) return null;
+  return { x, y, w, h };
+}
+// Formato: el recuadro elegido a mano, o (de antes) vertical/cuadrado con el encuadre de izquierda a derecha.
+function filtrosDeFormato(ed) {
+  const r = recorteValido(ed.recorte);
+  if (r) return [filtroDeRecorte(r)];
+  const enc = Math.max(0, Math.min(1, Number.isFinite(Number(ed.encuadre)) ? Number(ed.encuadre) : 0.5));
+  if (ed.formato === 'vertical') return [`crop=trunc(ih*9/16/2)*2:ih:(iw-trunc(ih*9/16/2)*2)*${enc.toFixed(3)}:0`];
+  if (ed.formato === 'cuadrado') return [`crop=trunc(ih/2)*2:ih:(iw-trunc(ih/2)*2)*${enc.toFixed(3)}:0`];
+  return [];
+}
 function largoEditado(desde, hasta, ed = {}) {
   const v = VELOCIDADES.includes(Number(ed.velocidad)) ? Number(ed.velocidad) : 1;
   return partesQueQuedan(desde, hasta, ed.quitar).reduce((t, [a, b]) => t + (b - a), 0) / v;
@@ -725,10 +744,7 @@ function argumentosDeEdicion(origen, desde, hasta, ed, conAudio, cod, salida) {
     if (conAudio) f.push(`[0:a]atrim=start=${(a - base).toFixed(3)}:end=${(b - base).toFixed(3)},asetpts=PTS-STARTPTS[a${i}]`);
   });
   f.push(`${partes.map((_, i) => `[v${i}]${conAudio ? `[a${i}]` : ''}`).join('')}concat=n=${partes.length}:v=1:a=${conAudio ? 1 : 0}[vc]${conAudio ? '[ac]' : ''}`);
-  const post = [];
-  const enc = Math.max(0, Math.min(1, Number.isFinite(Number(ed.encuadre)) ? Number(ed.encuadre) : 0.5));
-  if (ed.formato === 'vertical') post.push(`crop=trunc(ih*9/16/2)*2:ih:(iw-trunc(ih*9/16/2)*2)*${enc.toFixed(3)}:0`);
-  if (ed.formato === 'cuadrado') post.push(`crop=trunc(ih/2)*2:ih:(iw-trunc(ih/2)*2)*${enc.toFixed(3)}:0`);
+  const post = filtrosDeFormato(ed);
   if (v !== 1) post.push(`setpts=PTS/${v}`);
   f.push(`[vc]${post.length ? post.join(',') : 'null'}[v]`);
   if (conAudio) f.push(`[ac]${v !== 1 ? `atempo=${v}` : 'anull'}[a]`);
@@ -777,11 +793,8 @@ function argumentosDeMontaje({ tramos, capas, infos, ed, pngs }, cod, salida) {
   });
   pngs.forEach((p) => entradas.push('-i', p));
   f.push(`${tramos.map((_, i) => `[v${i}]${conAudio ? `[a${i}]` : ''}`).join('')}concat=n=${tramos.length}:v=1:a=${conAudio ? 1 : 0}[vc]${conAudio ? '[ac]' : ''}`);
-  const enc = Math.max(0, Math.min(1, Number.isFinite(Number(ed.encuadre)) ? Number(ed.encuadre) : 0.5));
   let actual = 'vc';
-  const post = [];
-  if (ed.formato === 'vertical') post.push(`crop=trunc(ih*9/16/2)*2:ih:(iw-trunc(ih*9/16/2)*2)*${enc.toFixed(3)}:0`);
-  if (ed.formato === 'cuadrado') post.push(`crop=trunc(ih/2)*2:ih:(iw-trunc(ih/2)*2)*${enc.toFixed(3)}:0`);
+  const post = filtrosDeFormato(ed);
   if (post.length) { f.push(`[vc]${post.join(',')}[vf]`); actual = 'vf'; }
   capas.forEach((c, k) => {
     f.push(`[${actual}][${tramos.length + k}:v]overlay=0:0:eval=init:enable='between(t,${c.desde.toFixed(2)},${c.hasta.toFixed(2)})'[vo${k}]`);
@@ -855,7 +868,7 @@ async function recortar(archivo, { desde, hasta, reemplazar = false, mandar = nu
     const ruta = await asegurarFfmpeg();
     const dir = path.dirname(archivo);
     const base = path.basename(archivo, path.extname(archivo));
-    const destino = nombreLibre(dir, base, reemplazar ? 'editando' : (edicion.formato === 'vertical' ? 'vertical' : 'recorte'));
+    const destino = nombreLibre(dir, base, reemplazar ? 'editando' : (['vertical', '9:16'].includes(edicion.formato) ? 'vertical' : 'recorte'));
     const a = await argsPara(ruta, archivo, t, edicion || {});
     try { await codificar(ruta, a.hacer, destino, a.largo); } finally { if (a.limpiar) a.limpiar(); }
     if (!reemplazar) { ultimoClip = { archivo: destino, juego: (ultimoClip && ultimoClip.juego) || '', segundos: Math.round(t.largo) }; return { archivo: destino, segundos: t.largo }; } // "el último clip" pasa a ser el recorte
@@ -1105,5 +1118,5 @@ module.exports = {
   deshacerRecorte, terminarRecortesPendientes, enCarpeta, marcarFavorito, VELOCIDADES, transformar, vistaPrevia, TRANSFORMACIONES, SUFIJO_DESHACER,
   configurar, usarAtajos, sincronizar, apagar, guardar, guardarYAvisar, capturar, capturarYAvisar, capturaParaEnviar, ultimaDeCaptura, marcarPedidoDeVoz, olvidarPedido, finDelPedido, elegirPedazos, silenciarJarvis, jarvisHabla, mudosEnLinea, argumentosDeUnion, _reiniciarJarvis: () => { intervalosJarvis = []; jarvisDesde = 0; }, prepararParaEnviar, empezarGrabacion, cancelarGrabacion, pausarGrabacion, terminarGrabacion,
   recibirPedazo, recibirTrozo, finDeTrozos, recibirEstado, estado, ultimo, registrarAtajo, permitidoAhora,
-  _pruebas: { partesQueQuedan, argumentosDeEdicion, largoEditado, argumentosDeTransformar, infoDe, filtroDeRecorte, argumentosDeRecorte, nombreSeguro, argumentosDeUnion, elegirJuego, nombreDeJuego, lineaAMuestra, nombreDeArchivo, destinoDe, limpiarNombre, correr, duracionDe, recibirPedazo, setActiva: (v) => { activa = v; }, setMuestras: (m) => { muestras = m; }, setOrdenar: (f) => { ordenar = f; }, pedazos: () => pedazos },
+  _pruebas: { partesQueQuedan, argumentosDeEdicion, largoEditado, argumentosDeTransformar, infoDe, filtroDeRecorte, filtrosDeFormato, recorteValido, argumentosDeRecorte, nombreSeguro, argumentosDeUnion, elegirJuego, nombreDeJuego, lineaAMuestra, nombreDeArchivo, destinoDe, limpiarNombre, correr, duracionDe, recibirPedazo, setActiva: (v) => { activa = v; }, setMuestras: (m) => { muestras = m; }, setOrdenar: (f) => { ordenar = f; }, pedazos: () => pedazos },
 };

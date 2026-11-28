@@ -815,8 +815,30 @@ async function hasta(fn, ms = 20000, que = '') {
     await ajustes.locator('.panel-comprimir button', { hasText: 'Cancelar' }).click();
     // Edición: vertical 9:16, 1,5x, cortar en dos, copiar y pegar un pedazo, un texto y un recuadro; se guarda una copia.
     assert.ok(await ajustes.locator('.panel-edicion[open]').count(), 'Edición abierta de entrada');
-    await ajustes.click('.panel-edicion button:has-text("Vertical 9:16")');
+    await ajustes.click('.panel-edicion button:has-text("9:16")');
     assert.ok(await ajustes.locator('.mascara-formato:not([hidden])').count(), 'recuadro 9:16 sobre el video');
+    // El encuadre se arrastra sobre el video y la esquina lo achica sin perder la proporción.
+    await ajustes.locator('.video-caja').scrollIntoViewIfNeeded();
+    const marco = ajustes.locator('.mascara-formato .mf-marco');
+    const m0 = await marco.boundingBox();
+    await ajustes.mouse.move(m0.x + m0.width / 2, m0.y + m0.height / 2); await ajustes.mouse.down();
+    await ajustes.mouse.move(m0.x + m0.width / 2 + 50, m0.y + m0.height / 2, { steps: 6 }); await ajustes.mouse.up();
+    const m1 = await marco.boundingBox();
+    assert.ok(m1.x - m0.x > 30, `el encuadre se movió: ${m0.x} → ${m1.x}`);
+    await ajustes.mouse.move(m1.x + m1.width, m1.y + m1.height); await ajustes.mouse.down();
+    await ajustes.mouse.move(m1.x + m1.width - 40, m1.y + m1.height - 40, { steps: 6 }); await ajustes.mouse.up();
+    const m2 = await marco.boundingBox();
+    assert.ok(m2.width < m1.width - 10 && Math.abs(m2.width / m2.height - 9 / 16) < 0.03, `achica en 9:16: ${m2.width}x${m2.height}`);
+    // Libre: los bordes se estiran solos.
+    await ajustes.click('.panel-edicion button:has-text("Libre")');
+    assert.ok(await ajustes.locator('.mascara-formato .mf-e').isVisible(), 'en Libre aparecen las manijas de los bordes');
+    await ajustes.screenshot({ path: path.join(SALIDA, '18e-pc-clip-encuadre.png') });
+    await ajustes.click('.panel-edicion button:has-text("9:16")');
+    // Al bajar la página, el panel de la derecha no se monta sobre Guardar.
+    await ajustes.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await esperar(200);
+    const lado = await ajustes.locator('.editor-lado').boundingBox(); const pie = await ajustes.locator('.editor-pie').boundingBox();
+    assert.ok(lado.y + lado.height <= pie.y + 1, `el panel no tapa Guardar (${Math.round(lado.y + lado.height)} / ${Math.round(pie.y)})`);
     await ajustes.click('.panel-edicion button:has-text("1,5x")');
     await ajustes.evaluate(() => { const v = document.querySelector('.editor-video'); v.currentTime = v.duration / 2; });
     await esperar(400);
