@@ -1426,17 +1426,17 @@ manejar('celular:elegirCarpeta', async () => {
   return r.canceled ? null : r.filePaths[0];
 });
 // Prender la PC desde el celular (Wake-on-LAN): la placa de red de casa y la dirección de difusión de esa red.
+// Hay que elegir la placa física: con WSL, Hyper-V, VirtualBox o una VPN aparecen placas virtuales con su propia
+// dirección, y si se elige una de esas el paquete va a una placa que no existe. Se prefiere la de cable (por Wi-Fi casi
+// ninguna PC se prende estando apagada del todo).
+const { placasParaDespertar } = require('./despertar');
 function datosParaDespertar() {
-  const os = require('os');
-  for (const [nombre, l] of Object.entries(os.networkInterfaces())) {
-    for (const x of l || []) {
-      if (x.family !== 'IPv4' || x.internal || !/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(x.address) || !x.mac || /^00:00:00/.test(x.mac)) continue;
-      const ip = x.address.split('.').map(Number); const m = x.netmask.split('.').map(Number);
-      return { mac: x.mac, ip: x.address, broadcast: ip.map((b, i) => (b & m[i]) | (~m[i] & 255)).join('.'), placa: nombre };
-    }
-  }
-  return null;
+  const p = placasParaDespertar()[0];
+  if (!p) return null;
+  const { puntos, ...dato } = p;
+  return dato;
 }
+manejar('celular:despertar', () => datosParaDespertar());
 // Miniaturas para "Archivos de la PC" en el celular: lo que muestra el Explorador de Windows (fotos, videos, PDFs, documentos),
 // y si no, un cuadro sacado con ffmpeg. Se guardan (por ruta, tamaño y fecha) para no volver a hacerlas.
 const MINIS_PC = path.join(app.getPath('userData'), 'miniaturas-pc');

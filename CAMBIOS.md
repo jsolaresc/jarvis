@@ -2,6 +2,13 @@
 
 Cada Release de GitHub toma de acá la sección de su versión. Al subir de versión, sumar la sección nueva arriba de todo.
 
+## 1.1.15
+
+- **Clips: encuadre a mano.** El recuadro se arrastra sobre el video y se achica o agranda desde las esquinas. Formatos 16:9, 9:16, 1:1, 4:5 y Libre (en Libre también se estira desde los bordes). Ahora funciona con videos verticales.
+- Clips: al bajar la página, el panel de edición ya no se monta sobre Guardar.
+- **"Remoto activo" ya no queda colgado** cuando el escritorio remoto se reconecta a mitad de camino. Jarvis revisa que lo que muestra siga pasando, y Cortar limpia todo.
+- **Prender la PC desde el celular:** usa la placa de red de cable real y no una virtual (WSL, Hyper-V, VirtualBox, VPN). En Ajustes → Celular se ve qué placa usa y qué hace falta activar en la PC.
+
 ## 1.1.14
 
 **Celular**

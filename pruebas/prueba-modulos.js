@@ -3242,6 +3242,21 @@ prueba('acceso: marca quién ve la pantalla, la cámara, maneja la PC o está co
   assert.deepStrictEqual(acceso.resumen(), {});
 });
 
+prueba('prender la PC: usa la placa de cable de verdad, no una virtual (WSL, Hyper-V, VPN) ni la Wi-Fi', () => {
+  const { placasParaDespertar } = require('../src/main/despertar');
+  const p = (address, mac, netmask = '255.255.255.0') => [{ family: 'IPv4', internal: false, address, mac, netmask }];
+  const l = placasParaDespertar({
+    'vEthernet (WSL)': p('172.20.112.1', '00:15:5d:aa:bb:cc', '255.255.240.0'),
+    'VirtualBox Host-Only Network': p('192.168.56.1', '0a:00:27:00:00:05'),
+    'Wi-Fi': p('192.168.0.40', 'a4:c3:f0:11:22:33'),
+    Tailscale: p('100.101.102.103', '00:00:00:00:00:00'),
+    Ethernet: p('192.168.0.23', '2c:f0:5d:44:55:66'),
+  });
+  assert.deepStrictEqual(l.map((x) => x.placa), ['Ethernet', 'Wi-Fi']);
+  assert.strictEqual(l[0].broadcast, '192.168.0.255');
+  assert.strictEqual(l[1].wifi, true);
+});
+
 prueba('caras: cada frase con la suya, y el estilo de la canción se pregunta una sola vez', async () => {
   const ex = require('../src/main/expresion');
   assert.strictEqual(ex.caraDe('Hoy está soleado, 24 grados.'), 'feliz');

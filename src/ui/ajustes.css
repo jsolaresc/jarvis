@@ -1000,7 +1000,7 @@ body.con-cine #menu, body.con-cine .cabeza-app { visibility: hidden; }
 /* Ayuda a pedido: el "i" y su globo */
 .boton-info { display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--tenue); cursor: pointer; vertical-align: middle; flex: none; }
 .boton-info:hover, .boton-info[aria-expanded="true"] { color: var(--acento); background: var(--tarjeta); }
-.globo { position: fixed; z-index: 200; padding: 12px 14px; border-radius: var(--radio-g); background: #262a31; border: 1px solid #3a3f49; color: var(--texto); font-size: var(--t-s); line-height: 1.5; box-shadow: 0 14px 36px rgba(0, 0, 0, .5); }
+.globo { white-space: pre-line; position: fixed; z-index: 200; padding: 12px 14px; border-radius: var(--radio-g); background: #262a31; border: 1px solid #3a3f49; color: var(--texto); font-size: var(--t-s); line-height: 1.5; box-shadow: 0 14px 36px rgba(0, 0, 0, .5); }
 .campo-et { display: flex; align-items: center; gap: 6px; min-width: 0; }
 h1 .boton-info { width: 26px; height: 26px; margin-left: 2px; }
 

@@ -3426,6 +3426,7 @@ const secciones = {
       pasoVincular(),
       h('h2', {}, 'Celulares vinculados'),
       lista,
+      bloqueDespertar(),
       h('h2', {}, 'Archivos de la PC'),
       h('p', { class: 'ayuda' }, 'Las carpetas que el celular vinculado puede ver: desde ahí bajás cualquier archivo o subís uno, en casa y desde afuera, sin pasar por Drive.'),
       bloqueCarpetasCelular(),
@@ -3865,6 +3866,18 @@ function editorRutina(r) {
 // Celular: todo lo que el celular puede hacer en esta PC, en un solo lugar, con lo último que hizo.
 let accesoAhora = {};
 jarvis.escuchar('acceso', (a) => { accesoAhora = a || {}; if (seccion === 'celular' && !escribiendo()) pintar(); });
+// Prender la PC desde el celular: con qué placa de red y qué hace falta en la PC.
+function bloqueDespertar() {
+  const caja = h('div', { class: 'despertar-info' }, h('p', { class: 'ayuda' }, 'Buscando la placa de red…'));
+  const PASOS = 'Para que el celular la prenda estando apagada:\n1. El celular en la Wi-Fi de casa y la app de Jarvis instalada (desde el navegador no se puede).\n2. En la BIOS: "Wake on LAN" (o "Power On By PCI-E") activado y "ErP" desactivado.\n3. En Windows, en las propiedades de la placa de red: "Wake on Magic Packet" habilitado y "Permitir que este dispositivo reactive el equipo".\n4. Inicio rápido de Windows desactivado (Opciones de energía → Elegir el comportamiento de los botones).\n5. La PC conectada por cable.';
+  pedir('celular:despertar').then((d) => {
+    caja.replaceChildren(
+      d ? h('p', { class: 'ayuda' }, `Usa la placa "${d.placa}" (${d.mac}, ${d.ip}).`) : h('p', { class: 'ayuda' }, 'No encontré una placa de red de casa: conectá la PC a la red para poder prenderla desde el celular.'),
+      d && d.wifi ? h('p', { class: 'ayuda aviso' }, 'Es la Wi-Fi: casi ninguna PC se prende por Wi-Fi estando apagada. Conectala por cable.') : null,
+      d ? h('p', { class: 'ayuda' }, 'Abrí la app del celular una vez en casa con la PC prendida para que aprenda estos datos.') : null);
+  }).catch(() => caja.replaceChildren());
+  return h('div', {}, h('h2', {}, 'Prender la PC desde el celular', botonInfo(PASOS)), caja);
+}
 function permisosCelular(c) {
   const fila = (ic, nombre, detalle, control) => h('div', { class: 'permiso' }, h('span', { class: 'p-ic', html: icono(ic, 18) }), h('div', { class: 'p-texto' }, h('b', {}, nombre), detalle ? h('span', { class: 'nota' }, detalle) : null), control);
   const casillaCon = (clave, nombre, porDefecto) => { const l = casilla(c, clave, () => { guardar(); pintar(); }, porDefecto); l.querySelector('input').setAttribute('aria-label', nombre); return l; };
@@ -3876,7 +3889,7 @@ function permisosCelular(c) {
   return h('section', { class: 'permisos-cel' },
     AHORA.length ? h('div', { class: 'acceso-ahora', role: 'status' }, h('span', { class: 'aa-punto' }),
       h('div', {}, h('b', {}, 'Ahora'), ...AHORA.map(([k, t]) => h('div', { class: 'nota' }, `${t}: ${accesoAhora[k].join(', ')}`))),
-      AHORA.some(([k]) => k === 'pantalla' || k === 'camara') ? boton('Cortar', async () => { accesoAhora = await pedir('acceso:cortar').catch(() => accesoAhora); pintar(); }, 'chico peligro') : null) : null,
+      boton('Cortar', async () => { accesoAhora = await pedir('acceso:cortar').catch(() => accesoAhora); pintar(); }, 'chico peligro')) : null,
     h('h2', {}, 'Qué puede hacer el celular'),
     fila('celular', 'Charla, rutinas, mouse, teclado y energía', 'Siempre, con un celular vinculado', null),
     fila('carpeta', 'Archivos de la PC', (() => { const n = (carpetasCel || c.carpetas || []).length; return `${n} ${n === 1 ? 'carpeta compartida' : 'carpetas compartidas'}`; })(), boton('Elegir', () => { const x = document.querySelector('.carpetas-cel, #carpetas-cel'); if (x) x.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 'chico')),
