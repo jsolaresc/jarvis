@@ -3230,6 +3230,16 @@ prueba('acceso: marca quién ve la pantalla, la cámara, maneja la PC o está co
   await new Promise((r) => setTimeout(r, 200));
   assert.deepStrictEqual(acceso.resumen(), {});
   assert.deepStrictEqual(ultimo, {});
+  // Si el cierre nunca llega, el repaso lo limpia cuando lo que se marcó ya no sigue (no queda "Remoto activo" colgado).
+  let sigue = true;
+  acceso.abrir('pantalla', 'Xiaomi', () => sigue);
+  acceso.abrir('archivos', 'Xiaomi'); // sin forma de saber si sigue: solo se va con su cierre o con Cortar
+  assert.strictEqual(acceso.repasar(), false);
+  sigue = false;
+  assert.strictEqual(acceso.repasar(), true);
+  assert.deepStrictEqual(acceso.resumen(), { archivos: ['Xiaomi'] });
+  acceso.limpiar();
+  assert.deepStrictEqual(acceso.resumen(), {});
 });
 
 prueba('caras: cada frase con la suya, y el estilo de la canción se pregunta una sola vez', async () => {

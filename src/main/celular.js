@@ -366,7 +366,7 @@ async function atender(req, res, { casa = false } = {}) {
       if (!e || !leer().dispositivos.some((d) => d.id === e.id)) { if (frenar()) { res.writeHead(429, SEGURIDAD); res.end(); return; } res.writeHead(404, SEGURIDAD); res.end(); return; }
       if (m[1] === 'archivo') {
         const disp = leer().dispositivos.find((d) => d.id === e.id);
-        res.once('close', puente.acceso('archivos', disp && disp.nombre));
+        res.once('close', puente.acceso('archivos', disp && disp.nombre, res));
         servirArchivo(req, res, e.archivo, { 'Cache-Control': 'private, max-age=3600' }); return;
       }
       const dato = String(await puente.miniatura(e.archivo) || '');
@@ -382,7 +382,7 @@ async function atender(req, res, { casa = false } = {}) {
     if (!yo) { if (frenar()) throw conCodigo(429, 'Demasiados intentos. Esperá un minuto.'); throw conCodigo(401, 'Este celular no está vinculado (o lo desvinculaste desde la PC).'); }
     marcarUso(yo.id);
     // Lo que toca archivos (ver la lista, bajar, subir, mandar) se marca mientras dura, para que la PC lo muestre.
-    if (ruta.startsWith('/api/pc-archivos') || (ruta === '/api/archivos' && metodo === 'GET') || ruta === '/api/subir' || ruta === '/api/archivos/enviar' || ruta === '/api/clips/enviar') res.once('close', puente.acceso('archivos', yo.nombre));
+    if (ruta.startsWith('/api/pc-archivos') || (ruta === '/api/archivos' && metodo === 'GET') || ruta === '/api/subir' || ruta === '/api/archivos/enviar' || ruta === '/api/clips/enviar') res.once('close', puente.acceso('archivos', yo.nombre, res));
 
     if (ruta === '/api/estado' && metodo === 'GET') { json(res, 200, { ...puente.estado(), yo: { id: yo.id, nombre: yo.nombre }, novedad: numero }); return; }
     if (ruta === '/api/novedades' && metodo === 'GET') {

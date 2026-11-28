@@ -10,10 +10,13 @@ function configurar(o = {}) { if (typeof o.alCambiar === 'function') alCambiar =
 function avisar() { clearTimeout(reloj); reloj = setTimeout(() => { try { alCambiar(resumen()); } catch {} }, 40); }
 
 // Algo que dura (ver la pantalla, la cámara, bajar un archivo): devuelve con qué cerrarlo.
-function abrir(tipo, quien = 'El celular') {
+// `vivo` (opcional) dice si de verdad sigue pasando: si alguna vez no llega el cierre, el repaso de abajo lo limpia igual,
+// así el notch nunca se queda mostrando un acceso que ya terminó.
+function abrir(tipo, quien = 'El celular', vivo = null) {
   const clave = Symbol(tipo);
-  activos.set(clave, { tipo, quien: quien || 'El celular' });
+  activos.set(clave, { tipo, quien: quien || 'El celular', vivo: typeof vivo === 'function' ? vivo : null });
   avisar();
+  repasoEnMarcha();
   let cerrado = false;
   return () => { if (cerrado) return; cerrado = true; activos.delete(clave); avisar(); };
 }
@@ -25,6 +28,24 @@ function pulso(tipo, quien = 'El celular', ms = 8000) {
   pulsos.set(k, setTimeout(() => { pulsos.delete(k); activos.delete(k); avisar(); }, ms));
 }
 
+// Cada tanto se fija que lo abierto siga pasando.
+let repaso = null;
+function repasar() {
+  let cambio = false;
+  for (const [k, a] of activos) {
+    if (typeof k === 'string' || !a.vivo) continue;
+    let sigue = true;
+    try { sigue = !!a.vivo(); } catch { sigue = false; }
+    if (!sigue) { activos.delete(k); cambio = true; }
+  }
+  if (cambio) avisar();
+  if (![...activos.keys()].some((k) => typeof k !== 'string')) { clearInterval(repaso); repaso = null; }
+  return cambio;
+}
+function repasoEnMarcha() { if (repaso) return; repaso = setInterval(repasar, 5000); if (repaso.unref) repaso.unref(); }
+// "Cortar" desde la PC: además de cortar cada cosa, no queda ninguna marca colgada.
+function limpiar() { const habia = activos.size > 0; activos.clear(); for (const r of pulsos.values()) clearTimeout(r); pulsos.clear(); if (habia) avisar(); }
+
 // { pantalla: ['Moto g84'], camara: [...], control: [...], archivos: [...] } solo con lo que está pasando ahora.
 function resumen() {
   const r = {};
@@ -32,4 +53,4 @@ function resumen() {
   return Object.fromEntries(Object.entries(r).map(([k, v]) => [k, [...v]]));
 }
 
-module.exports = { configurar, abrir, pulso, resumen };
+module.exports = { configurar, abrir, pulso, resumen, repasar, limpiar };

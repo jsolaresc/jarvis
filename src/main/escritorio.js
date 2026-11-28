@@ -127,10 +127,13 @@ function cambiarPantalla(n) {
 ipcMain.on('escritorio:respuesta', (_e, id, r) => { const w = esperando.get(id); if (!w) return; esperando.delete(id); clearTimeout(w.reloj); if (r && r.error) w.mal(Object.assign(new Error(r.error), { status: 503 })); else w.ok(r); });
 ipcMain.on('escritorio:conectado', (_e, id) => {
   if (!actual || actual.id !== id) return;
-  actual.empezo = true;
-  actual.cerrarAcceso = require('./acceso').abrir('pantalla', actual.quien);
-  seguirCursor(actual);
-  avisar(`${actual.quien} está viendo tu pantalla.`, 1);
+  // Si la conexión se recupera de un corte, vuelve a avisar "conectado": no es una sesión nueva (antes quedaba una marca colgada).
+  if (actual.empezo && actual.cerrarAcceso) return;
+  const a = actual;
+  a.empezo = true;
+  a.cerrarAcceso = require('./acceso').abrir('pantalla', a.quien, () => actual === a);
+  seguirCursor(a);
+  avisar(`${a.quien} está viendo tu pantalla.`, 1);
 });
 ipcMain.on('escritorio:fin', (_e, id, motivo) => { if (actual && actual.id === id) terminar(motivo || ''); });
 ipcMain.on('escritorio:control', (_e, id, o) => { if (actual && actual.id === id) control(o); });
