@@ -3287,6 +3287,20 @@ prueba('prender la PC: usa la placa de cable de verdad, no una virtual (WSL, Hyp
   assert.strictEqual(l[1].wifi, true);
 });
 
+prueba('estado de la PC: cada medida se lee en % o en GB, y un widget viejo muestra lo de siempre', async () => {
+  const { MEDIDAS, verDe, lineaSvg } = await import('../src/ui/medidas-pc.js');
+  const e = { cpu: { uso: 6 }, ram: { uso: 48, usadaMB: 15565, totalMB: 32768 }, gpu: { temp: 48, uso: 12, memUsada: 1229, memTotal: 8192 }, jarvis: { cpu: 2.1, memMB: 1850 } };
+  assert.strictEqual(MEDIDAS.ram.texto(e, '%'), '48 %');
+  assert.strictEqual(MEDIDAS.ram.texto(e, 'gb'), '15,2 GB');
+  assert.strictEqual(MEDIDAS.vram.texto(e, 'gb'), '1,2 GB');
+  assert.strictEqual(MEDIDAS.vram.texto(e, '%'), '15 %');
+  assert.strictEqual(MEDIDAS.jarvis.texto(e, 'gb'), '1,8 GB');
+  assert.strictEqual(MEDIDAS.temp.texto(e), '48°');
+  assert.strictEqual(MEDIDAS.temp.hay({ gpu: { temp: null } }), false);
+  assert.deepStrictEqual(verDe({ tipo: 'pc', alto: 2 }), { cpu: true, ram: true, temp: true, jarvis: true });
+  assert.match(lineaSvg([1, 50, 100]), /<polyline/);
+});
+
 prueba('el notch sabe dibujar todos los widgets que se pueden agregar', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'widgets.js'), 'utf8');
   const tipos = [...src.matchAll(/^ {2}'?([a-z-]+)'?: \{ grupo/gm)].map((m) => m[1]);

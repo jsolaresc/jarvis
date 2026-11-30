@@ -4,6 +4,7 @@ import { Voz } from './voz.js';
 import { usarNombre } from './nombre.js';
 import { sacarFoto, pcmAOgg } from './medios.js';
 import { Grabadora, recortarFinal } from './grabadora.js';
+import { MEDIDAS, ORDEN_MEDIDAS, verDe, tonoDe, lineaSvg } from './medidas-pc.js';
 import { normalizarLista, empaquetar } from './widgets.js';
 
 const jarvis = window.jarvis;
@@ -75,18 +76,33 @@ new ResizeObserver(ubicarBurbuja).observe(burbuja);
 window.addEventListener('resize', ubicarTodoHorizontal);
 
 // ---------- Mouse: la ventana es más grande que el notch y solo "existe" donde hay algo dibujado ----------
+// Antes la ventana escuchaba el mouse de toda la PC (setIgnoreMouseEvents con forward), y Windows lo hace con un "gancho"
+// global: si el proceso principal de Jarvis se trababa un segundo (al arrancar WhatsApp o los clips), el mouse de toda la
+// PC se trababa con él. Ahora la ventana le cuenta al proceso principal dónde hay algo dibujado, y él (que ya mira dónde
+// está el cursor para mover los ojos) decide cuándo atrapar el mouse. Si Jarvis se traba, el mouse sigue andando.
 let encima = false;
 let arrastre = null;
 function fijarEncima(valor) {
   if (valor === encima) return;
   encima = valor;
-  jarvis.enviar('notch:raton', valor);
+  jarvis.enviar('notch:raton', valor); // solo para "retenerlo" mientras se arrastra el notch
 }
-document.addEventListener('mousemove', (e) => {
+let zonasPrevias = '';
+function mandarZonas() {
+  const zonas = [...document.querySelectorAll('.zona, .menu-j')].map((el) => el.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0)
+    .map((r) => [Math.floor(r.left), Math.floor(r.top), Math.ceil(r.width), Math.ceil(r.height)]);
+  const clave = JSON.stringify([zonas, window.innerWidth]);
+  if (clave === zonasPrevias) return;
+  zonasPrevias = clave;
+  jarvis.enviar('notch:zonas', { zonas, ancho: window.innerWidth });
+}
+setInterval(mandarZonas, 120);
+// El proceso principal avisa cuando el cursor salió de lo dibujado (la ventana deja de recibir el mouse y no siempre llega el "mouseleave").
+jarvis.escuchar('notch:fuera', () => {
   if (arrastre) return;
-  fijarEncima(!!(e.target instanceof Element && e.target.closest('.zona')));
+  notch.dispatchEvent(new MouseEvent('mouseleave'));
+  burbuja.dispatchEvent(new MouseEvent('mouseleave'));
 });
-document.documentElement.addEventListener('mouseleave', () => { if (!arrastre) fijarEncima(false); });
 
 // ---------- Abrir y cerrar el panel ----------
 let relojAbrir = null;
@@ -114,6 +130,7 @@ window.addEventListener('blur', () => { clearTimeout(relojCerrar); relojCerrar =
 pastilla.addEventListener('pointerdown', (e) => {
   if (e.button !== 0 || e.target.closest('#ajustes')) return;
   arrastre = { x: e.screenX, y: e.screenY, movio: false };
+  fijarEncima(true); // mientras se arrastra, la ventana no suelta el mouse aunque el cursor se adelante
   pastilla.setPointerCapture(e.pointerId);
 });
 pastilla.addEventListener('pointermove', (e) => {
@@ -132,6 +149,7 @@ function soltar(e) {
   if (!arrastre) return;
   const { movio, x, y } = arrastre;
   arrastre = null;
+  fijarEncima(false);
   notch.classList.remove('arrastrando');
   if (movio) jarvis.enviar('notch:arrastre', { dx: e.screenX - x, dy: e.screenY - y, fin: true });
   else if (e.type === 'pointerup') jarvis.enviar('voz:alternar');
@@ -688,7 +706,14 @@ const datosWidgets = { clima: null, climaPedido: 0, notas: null, notasPedido: 0,
 // Estado de la PC: cada 5 s, solo si hay un widget que lo muestre y el panel está a la vista.
 setInterval(async () => {
   if (!estado || !estado.panel || document.hidden || !normalizarLista(estado.panel.widgets).some((w) => w.tipo === 'pc')) return;
-  try { datosWidgets.pc = await pedir('pc:estado'); pintarWidgets(estado); } catch {}
+  try {
+    const p = await pedir('pc:estado');
+    datosWidgets.pc = p;
+    // Lo último de cada medida (≈ 2 min y medio), para el estilo "gráficos".
+    const hist = datosWidgets.pcHist || (datosWidgets.pcHist = {});
+    for (const k of ORDEN_MEDIDAS) for (const u of ['%', 'gb']) { if (!MEDIDAS[k].hay(p)) continue; const c = `${k}${u}`; (hist[c] = hist[c] || []).push(MEDIDAS[k].valor(p, u)); if (hist[c].length > 30) hist[c].shift(); }
+    pintarWidgets(estado);
+  } catch {}
 }, 5000);
 async function refrescarDatosDeWidgets(lista, forzar) {
   const ahora = Date.now();
@@ -860,12 +885,20 @@ function datosDeTile(w, e) {
     case 'pc': {
       const p = datosWidgets.pc;
       if (!p) return { html: '<div class="tile-info"><small>Midiendo…</small></div>' };
-      const barra = (nombre, v, texto) => `<span class="pc-fila"><small>${nombre}</small><i style="--v:${Math.max(2, Math.min(100, v || 0))}%" class="${v >= 90 ? 'alto' : v >= 70 ? 'medio' : ''}"></i><b>${escapar(texto)}</b></span>`;
-      const g = p.gpu;
-      const filas = [barra('CPU', p.cpu.uso, `${p.cpu.uso}%`), barra('RAM', p.ram.uso, `${p.ram.uso}%`)];
-      if (g) filas.push(barra('GPU', g.temp != null ? g.temp : g.uso, g.temp != null ? `${g.temp}°` : `${g.uso}%`));
-      if (w.alto === 2) filas.push(`<span class="pc-fila jarvis"><small>Jarvis</small><b>${String(p.jarvis.cpu).replace('.', ',')}% · ${p.jarvis.memMB} MB</b></span>`);
-      return { html: `<button type="button" class="tile-pc" data-accion="abrir-ajustes" data-hoja="estado-pc" title="Ver el estado de la PC">${filas.join('')}</button>` };
+      const u = w.unidad === 'gb' ? 'gb' : '%';
+      const estilo = ['numeros', 'grafico'].includes(w.estilo) ? w.estilo : 'barras';
+      const ver = verDe(w);
+      const cuantas = estilo === 'numeros' ? (w.alto === 2 ? 8 : 4) : (w.alto === 2 ? 4 : 2);
+      const ks = ORDEN_MEDIDAS.filter((k) => ver[k] && MEDIDAS[k].hay(p)).slice(0, cuantas);
+      if (!ks.length) return { html: '<div class="tile-info"><small>Elegí qué mostrar en Ajustes → Panel</small></div>' };
+      const hist = datosWidgets.pcHist || {};
+      const fila = (k) => {
+        const m = MEDIDAS[k]; const v = m.valor(p, u); const t = m.texto(p, u); const tono = tonoDe(k, v);
+        if (estilo === 'numeros') return `<span class="pc-num ${tono}"><b>${escapar(t)}</b><small>${m.corto}</small></span>`;
+        if (estilo === 'grafico') return `<span class="pc-fila graf ${tono}"><small>${m.corto}</small>${lineaSvg(hist[`${k}${u}`], 'pc-linea')}<b>${escapar(t)}</b></span>`;
+        return `<span class="pc-fila"><small>${m.corto}</small><i style="--v:${Math.max(2, Math.min(100, v || 0))}%" class="${tono}"></i><b>${escapar(t)}</b></span>`;
+      };
+      return { html: `<button type="button" class="tile-pc ${estilo}" data-accion="abrir-ajustes" data-hoja="estado-pc" title="Ver el estado de la PC">${ks.map(fila).join('')}</button>` };
     }
     case 'nota': return { html: '<form class="tile-nota"><input type="text" placeholder="Anotar algo…" autocomplete="off" spellcheck="false" aria-label="Nota rápida"><button type="submit" title="Guardar la nota">' + icono('agregar', 16) + '</button></form>', fijo: true };
     default: return { vacio: true };

@@ -3,6 +3,7 @@ import { icono, ICONOS_RUTINA } from './iconos.js';
 import { LISTA_DE_SONIDOS, tocar } from './sonidos.js';
 import { Grabadora } from './grabadora.js';
 import { usarNombre } from './nombre.js';
+import { MEDIDAS, ORDEN_MEDIDAS, verDe } from './medidas-pc.js';
 import { TIPOS, COLUMNAS, NOMBRE_DE_TAM, NOMBRE_DE_ALTO, COLORES_WIDGET, GRUPOS_DE_WIDGETS, DE_CLIPS, nuevoIdDeWidget, normalizarWidget, tamPorDefecto, empaquetar } from './widgets.js';
 
 const jarvis = window.jarvis;
@@ -1911,6 +1912,14 @@ function barraDelWidget(m) {
   if (w.tipo === 'modo') {
     campos.push(campo('Modo', h('select', { onchange: (e) => { w.modo = e.target.value; guardar(); pintar(); } },
       h('option', { value: '' }, 'Elegir…'), cfg.modos.map((x) => h('option', { value: x.id, selected: x.id === w.modo }, x.nombre)))));
+  }
+  if (w.tipo === 'pc') {
+    if (!w.ver) w.ver = { ...verDe(w) };
+    const entran = w.estilo === 'numeros' ? (w.alto === 2 ? 8 : 4) : (w.alto === 2 ? 4 : 2);
+    campos.push(campo('Qué muestra', fichas(w.ver, ORDEN_MEDIDAS.map((k) => [k, MEDIDAS[k].nombre, false]), () => { guardar(); pintar(); }),
+      `Entran ${entran} a la vez con este estilo y este alto. La placa de video solo con NVIDIA.`));
+    campos.push(campo('Cómo', segmentado(w, 'estilo', [['barras', 'Barras'], ['grafico', 'Gráficos'], ['numeros', 'Solo números']], () => { guardar(); pintar(); }, { porDefecto: 'barras' })));
+    campos.push(campo('Memoria en', segmentado(w, 'unidad', [['%', 'Porcentaje'], ['gb', 'GB']], () => { guardar(); pintar(); }, { porDefecto: '%' }), 'Para la memoria, la de la placa y lo que ocupa Jarvis.'));
   }
   if (w.tipo === 'titulo') campos.push(campo('Texto', texto(w, 'texto', () => { guardar(); }, { placeholder: 'Juegos', onchange: () => pintar() })));
   if (w.tipo === 'abrir' || w.tipo === 'modo') {
@@ -4085,18 +4094,21 @@ function bloqueVideosEnLote(tamano) {
 }
 
 // ---------- Estado de la PC: procesador, memoria, placa de video y lo que gasta Jarvis (se actualiza cada 2 s) ----------
-const historiaPc = { cpu: [], ram: [], gpu: [], jarvis: [] }; // últimos 60 valores, para las líneas
+const historiaPc = {}; // últimos 60 valores (2 min) de cada medida, en % y en GB, para los gráficos
+let unidadPc = (() => { try { return localStorage.getItem('estadoPc.unidad') === 'gb' ? 'gb' : '%'; } catch { return '%'; } })();
 async function cargarEstadoPc() {
   try {
     estadoPc = await pedir('pc:estado', { detalle: true });
-    const meter = (k, v) => { if (v == null) return; historiaPc[k].push(v); if (historiaPc[k].length > 60) historiaPc[k].shift(); };
-    meter('cpu', estadoPc.cpu.uso); meter('ram', estadoPc.ram.uso); meter('gpu', estadoPc.gpu && estadoPc.gpu.uso); meter('jarvis', estadoPc.jarvis.cpu);
+    for (const k of ORDEN_MEDIDAS) for (const u of ['%', 'gb']) {
+      if (!MEDIDAS[k].hay(estadoPc)) continue;
+      const c = `${k}${u}`; (historiaPc[c] = historiaPc[c] || []).push(MEDIDAS[k].valor(estadoPc, u)); if (historiaPc[c].length > 60) historiaPc[c].shift();
+    }
   } catch (e) { estadoPc = { error: e.message }; }
   if (seccion === 'estado-pc' && !escribiendo()) pintar();
 }
-function lineaPc(valores, max = 100) {
-  if (valores.length < 2) return null;
-  const pts = valores.map((v, i) => `${(i / 59) * 100},${30 - (Math.min(max, v) / max) * 28}`).join(' ');
+function lineaPc(valores) {
+  if (!valores || valores.length < 2) return null;
+  const pts = valores.map((v, i) => `${(i / 59) * 100},${30 - (Math.max(0, Math.min(100, v)) / 100) * 28}`).join(' ');
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   s.setAttribute('viewBox', '0 0 100 30'); s.setAttribute('preserveAspectRatio', 'none'); s.setAttribute('class', 'linea-pc'); s.setAttribute('aria-hidden', 'true');
   s.innerHTML = `<polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke"/>`;
@@ -4106,27 +4118,47 @@ secciones['estado-pc'] = function estadoDeLaPc() {
   const e = estadoPc;
   if (!e) return [h('h1', {}, 'Estado de la PC'), h('p', { class: 'bajada cargando' }, 'Midiendo…')];
   if (e.error) return [h('h1', {}, 'Estado de la PC'), h('p', { class: 'nota mal' }, e.error)];
-  const gb = (mb) => `${(mb / 1024).toFixed(1).replace('.', ',')} GB`;
-  const tono = (v, a = 70, b = 90) => (v >= b ? 'mal' : v >= a ? 'aviso' : 'bien');
+  const u = unidadPc;
+  const tono = (k, v) => { const [a, b] = MEDIDAS[k].tono || (k === 'ram' ? [80, 92] : k === 'jarvis' && u === '%' ? [15, 35] : [70, 90]); return v >= b ? 'mal' : v >= a ? 'aviso' : 'bien'; };
   const hace = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${Math.floor(m / 1440)} d ${Math.floor((m % 1440) / 60)} h`; };
-  const tarjeta = (titulo, cifra, tonoC, detalle, valores) => h('div', { class: `tarjeta-pc ${tonoC}` }, h('span', { class: 'tp-titulo' }, titulo), h('b', { class: 'tp-cifra' }, cifra), h('span', { class: 'nota' }, detalle), valores ? lineaPc(valores) : null);
   const g = e.gpu;
+  // Detalle fijo de cada tarjeta (además del "otro" valor: si mostrás %, los GB, y al revés).
+  const extra = {
+    cpu: `${e.cpu.nombre} · ${e.cpu.nucleos} hilos`,
+    temp: g ? [g.nombre, g.ventilador != null ? `ventilador ${g.ventilador} %` : '', g.consumo != null ? `${Math.round(g.consumo)} W` : ''].filter(Boolean).join(' · ') : '',
+    gpu: g ? g.nombre : '',
+    jarvis: `abierto hace ${hace(e.jarvis.abiertoDesde)}`,
+  };
+  // De qué es cada gráfico, con el máximo de lo que se ve (así se lee la línea, no solo la cifra).
+  const pie = (k) => {
+    const vs = historiaPc[`${k}${u}`] || [];
+    if (vs.length < 2) return null;
+    const max = Math.max(...vs);
+    const total = { ram: e.ram.totalMB, vram: g && g.memTotal, jarvis: e.ram.totalMB }[k];
+    const enTexto = (v) => (k === 'temp' ? `${Math.round(v)} °C` : u === 'gb' && total ? `${((v / 100) * total / 1024).toFixed(1).replace('.', ',')} GB` : `${Math.round(v)} %`);
+    return h('span', { class: 'tp-pie' }, `Últimos ${Math.round((vs.length * 2) / 60) || 1} min · máx. ${enTexto(max)}`);
+  };
+  const tarjeta = (k) => {
+    const m = MEDIDAS[k];
+    if (!m.hay(e)) return null;
+    const v = m.valor(e, u);
+    return h('div', { class: `tarjeta-pc ${tono(k, v)}` },
+      h('span', { class: 'tp-titulo' }, m.nombre), h('b', { class: 'tp-cifra' }, m.texto(e, u).replace('°', ' °C')),
+      h('span', { class: 'nota' }, [m.otro ? m.otro(e, u) : '', extra[k] || ''].filter(Boolean).join(' · ')),
+      lineaPc(historiaPc[`${k}${u}`]), pie(k));
+  };
   const procesos = (e.jarvis.procesos || []);
   return [
-    h('h1', {}, 'Estado de la PC'),
-    h('p', { class: 'bajada' }, 'Se actualiza cada 2 segundos mientras estás en esta pantalla. Lo de Jarvis sirve para ver qué parte gasta más.'),
-    h('div', { class: 'grilla-pc' },
-      tarjeta('Procesador', `${e.cpu.uso} %`, tono(e.cpu.uso), `${e.cpu.nombre} · ${e.cpu.nucleos} hilos`, historiaPc.cpu),
-      tarjeta('Memoria', `${e.ram.uso} %`, tono(e.ram.uso, 80, 92), `${gb(e.ram.usadaMB)} de ${gb(e.ram.totalMB)}`, historiaPc.ram),
-      g ? tarjeta('Placa de video', g.temp != null ? `${g.temp} °C` : `${g.uso} %`, g.temp != null ? tono(g.temp, 75, 85) : tono(g.uso), [g.nombre, g.uso != null ? `${g.uso} % de uso` : '', g.memTotal ? `${gb(g.memUsada)} de ${gb(g.memTotal)}` : '', g.ventilador != null ? `ventilador ${g.ventilador} %` : '', g.consumo != null ? `${Math.round(g.consumo)} W` : ''].filter(Boolean).join(' · '), historiaPc.gpu)
-        : tarjeta('Placa de video', '—', '', 'Solo con placas NVIDIA (usa nvidia-smi, que viene con el driver).'),
-      tarjeta('Jarvis', `${String(e.jarvis.cpu).replace('.', ',')} %`, tono(e.jarvis.cpu, 15, 35), `${e.jarvis.memMB} MB de memoria · abierto hace ${hace(e.jarvis.abiertoDesde)}`, historiaPc.jarvis)),
+    h('div', { class: 'fila titulo-con-accion' }, h('h1', {}, 'Estado de la PC'),
+      h('div', { class: 'segmentado chico', role: 'radiogroup', 'aria-label': 'Mostrar la memoria en' }, [['%', 'Porcentaje'], ['gb', 'GB']].map(([v, t]) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(u === v), class: u === v ? 'on' : '', onclick: () => { unidadPc = v; try { localStorage.setItem('estadoPc.unidad', v); } catch {} pintar(); } }, t)))),
+    h('p', { class: 'bajada' }, 'Se actualiza cada 2 segundos mientras estás en esta pantalla.'),
+    h('div', { class: 'grilla-pc' }, ORDEN_MEDIDAS.map(tarjeta).filter(Boolean)),
+    g ? null : h('p', { class: 'nota' }, 'La placa de video se ve solo con NVIDIA (usa nvidia-smi, que viene con el driver).'),
     h('p', { class: 'nota' }, `PC encendida hace ${hace(e.encendidaDesde)}. La temperatura del procesador Windows no la da sin programas aparte; la de la placa de video, sí.`),
     h('h2', {}, 'Lo que gasta cada parte de Jarvis'),
     h('div', { class: 'tabla-pc', role: 'table', 'aria-label': 'Procesos de Jarvis' },
       h('div', { class: 'fila-pc cabeza', role: 'row' }, h('span', { role: 'columnheader' }, 'Parte'), h('span', { role: 'columnheader' }, 'Procesador'), h('span', { role: 'columnheader' }, 'Memoria')),
-      procesos.map((p) => h('div', { class: 'fila-pc', role: 'row' }, h('span', { role: 'cell' }, p.nombre), h('span', { role: 'cell' }, p.cpu == null ? '—' : `${String(p.cpu).replace('.', ',')} %`), h('span', { role: 'cell' }, p.memMB == null ? '—' : `${p.memMB} MB`)))),
-    h('p', { class: 'nota' }, 'Si Jarvis te parece pesado, mandame una captura de esta pantalla con la PC en uso normal (y otra jugando): con esos números se optimiza lo que más gasta.'),
+      procesos.map((p) => h('div', { class: 'fila-pc', role: 'row' }, h('span', { role: 'cell' }, p.nombre), h('span', { role: 'cell' }, p.cpu == null ? '—' : `${String(p.cpu).replace('.', ',')} %`), h('span', { role: 'cell' }, p.memMB == null ? '—' : u === 'gb' ? `${(p.memMB / 1024).toFixed(2).replace('.', ',')} GB` : `${p.memMB} MB`)))),
   ];
 };
 

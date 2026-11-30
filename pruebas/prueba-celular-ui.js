@@ -88,6 +88,22 @@ async function hasta(fn, ms = 20000, que = '') {
     const notch = await hasta(() => ctxPC.pages().find((p) => p.url().includes('notch.html')), 20000, 'notch');
     await hasta(() => fetch(`http://127.0.0.1:${PUERTO}/api/hola`).then((r) => r.ok), 20000, 'servidor del celular');
     // Caras: los mismos ojos cambian de tamaño según lo que dice (cada una distinta de la neutra), y al escuchar se inclinan.
+    // Widget Estado de la PC: se elige qué mostrar, cómo (barras, gráficos, números) y la memoria en GB.
+    {
+      const cfg0 = (await notch.evaluate(() => window.jarvis.pedir('cfg:leer'))).dato;
+      const conPc = (estilo) => { const c = JSON.parse(JSON.stringify(cfg0)); const m = c.modos.find((x) => x.id === c.modo) || c.modos[0]; m.panel = { ...(m.panel || {}), widgets: [{ id: 'wpc', tipo: 'pc', tam: 4, alto: 2, col: 1, fila: 1, estilo, unidad: 'gb', ver: { cpu: true, ram: true, vram: true, jarvis: true } }] }; return c; };
+      for (const estilo of ['barras', 'grafico', 'numeros']) {
+        await notch.evaluate((c) => window.jarvis.pedir('cfg:guardar', c), conPc(estilo));
+        await notch.evaluate(() => { document.getElementById('notch').classList.add('abierto'); });
+        await hasta(() => notch.locator(`.tile-pc.${estilo}`).count(), 15000, `widget PC (${estilo})`);
+        const txt = await notch.locator('.tile-pc').textContent();
+        assert.match(txt, /RAM/); assert.match(txt, /GB/, `memoria en GB (${estilo}): ${txt}`);
+        await esperar(5500);
+        await notch.locator('.tile-pc').screenshot({ path: path.join(SALIDA, `0-widget-pc-${estilo}.png`) });
+      }
+      await notch.evaluate((c) => window.jarvis.pedir('cfg:guardar', c), cfg0);
+      await notch.evaluate(() => { document.getElementById('notch').classList.remove('abierto'); });
+    }
     // En reposo los ojos quedan en el centro de la pastilla (el aviso de acceso oculto no ocupa lugar).
     const centro = await notch.evaluate(() => { const o = document.getElementById('ojos'); o.style.setProperty('--mx', 0); o.style.setProperty('--my', 0); const a = o.getBoundingClientRect(); const p = document.getElementById('pastilla').getBoundingClientRect(); return (a.left + a.width / 2) - (p.left + p.width / 2); });
     assert.ok(Math.abs(centro) <= 1.5, `ojos centrados en reposo (corridos ${centro.toFixed(1)} px)`);
@@ -932,6 +948,12 @@ async function hasta(fn, ms = 20000, que = '') {
     await hasta(() => ajustes.locator('.fila-pc:not(.cabeza)').count(), 8000, 'procesos de Jarvis');
     await esperar(2500);
     await ajustes.screenshot({ path: path.join(SALIDA, '22-pc-estado.png'), fullPage: true });
+    // En GB: la memoria se lee en GB (y en la línea de abajo, el porcentaje); el gráfico dice qué muestra.
+    await ajustes.click('[aria-label="Mostrar la memoria en"] button:has-text("GB")');
+    await hasta(async () => / GB$/.test((await ajustes.locator('.tarjeta-pc:has-text("Memoria") .tp-cifra').first().textContent()).trim()), 4000, 'memoria en GB');
+    await hasta(async () => /máx\./.test(await ajustes.locator('.tarjeta-pc .tp-pie').first().textContent().catch(() => '')), 6000, 'el gráfico dice su máximo');
+    await ajustes.screenshot({ path: path.join(SALIDA, '22b-pc-estado-gb.png'), fullPage: true });
+    await ajustes.click('[aria-label="Mostrar la memoria en"] button:has-text("Porcentaje")');
     // Rutinas: que se haga sola a una hora, de lunes a viernes.
     await ajustes.click('#menu [data-accion="volver"]');
     await ajustes.click('#menu button[data-grupo="rutinas"]');

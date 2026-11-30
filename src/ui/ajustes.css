@@ -871,6 +871,9 @@ body.con-cine #menu, body.con-cine .cabeza-app { visibility: hidden; }
 .tarjeta-pc .tp-cifra { color: var(--texto); font-size: 26px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .tarjeta-pc .nota { min-height: 2.4em; }
 .linea-pc { width: 100%; height: 32px; display: block; margin-top: 4px; }
+.tarjeta-pc .tp-pie { color: var(--tenue); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.titulo-con-accion { justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
+.titulo-con-accion h1 { margin: 0; }
 .tabla-pc { display: grid; border: 1px solid var(--linea); border-radius: var(--radio-g); overflow: hidden; }
 .fila-pc { display: grid; grid-template-columns: 1fr 110px 110px; gap: 8px; padding: 8px 14px; border-top: 1px solid var(--linea); font-variant-numeric: tabular-nums; }
 .fila-pc:first-child { border-top: 0; }

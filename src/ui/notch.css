@@ -464,7 +464,16 @@ button.tile-info:hover { background: var(--tarjeta-encima); }
 .pc-fila i { height: 5px; border-radius: 3px; background: rgba(255, 255, 255, .1); position: relative; overflow: hidden; }
 .pc-fila i::after { content: ''; position: absolute; inset: 0 auto 0 0; width: var(--v); background: var(--c, #67e8f9); border-radius: 3px; }
 .pc-fila i.medio::after { background: #ffc857; } .pc-fila i.alto::after { background: #ff6b6b; }
-.pc-fila.jarvis { grid-template-columns: 34px 1fr; }
+.pc-fila b { white-space: nowrap; }
+.tile-pc .pc-fila { grid-template-columns: 40px 1fr 58px; }
+.pc-fila.graf { color: var(--c, #67e8f9); } .pc-fila.graf.medio { color: #ffc857; } .pc-fila.graf.alto { color: #ff6b6b; }
+.pc-fila.graf b { color: var(--texto, #fff); }
+.pc-linea { width: 100%; height: 16px; display: block; }
+.tile-pc.numeros { grid-template-columns: repeat(auto-fit, minmax(58px, 1fr)); align-items: center; }
+.pc-num { display: grid; justify-items: center; gap: 1px; font-variant-numeric: tabular-nums; }
+.pc-num b { font-size: 17px; font-weight: 650; white-space: nowrap; }
+.pc-num small { color: var(--tenue, #9aa0aa); font-size: 10.5px; }
+.pc-num.medio b { color: #ffc857; } .pc-num.alto b { color: #ff6b6b; }
 
 /* ---------- Acceso desde el celular: alguien ve la cámara o la pantalla, maneja la PC o está con los archivos ----------
    Es un aviso, no un error: un borde ámbar cálido y un cartel corto al lado; los ojos quedan como siempre. */

@@ -329,7 +329,7 @@ function crearNotch() {
   });
   notch.setAlwaysOnTop(true, 'screen-saver');
   notch.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-  notch.setIgnoreMouseEvents(true, { forward: true }); // lo transparente deja pasar los clicks
+  notch.setIgnoreMouseEvents(true); // lo transparente deja pasar los clicks (sin "forward": ver raton() abajo)
   protegerDeCapturas();
   notch.loadURL(`${urlBase}/notch.html`);
   notch.webContents.on('did-finish-load', () => {
@@ -343,9 +343,26 @@ function crearNotch() {
 }
 
 // La ventana ocupa más que la pastilla: solo captura el mouse cuando está sobre algo dibujado.
-ipcMain.on('notch:raton', (_e, encima) => {
-  if (notch && !notch.isDestroyed()) notch.setIgnoreMouseEvents(!encima, { forward: true });
-});
+// Sin setIgnoreMouseEvents(…, { forward: true }): en Windows eso pone un gancho global del mouse en este proceso, y cada vez
+// que el proceso se trababa (WhatsApp, clips al arrancar) se trababa el mouse de toda la PC. Ahora el notch manda dónde hay
+// algo dibujado (zonas) y acá, mirando el cursor (lo mismo que mueve los ojos), se decide si la ventana atrapa el mouse.
+const raton = { zonas: [], ancho: 0, retenido: false, atrapa: false };
+function aplicarRaton(atrapa) {
+  if (atrapa === raton.atrapa || !notch || notch.isDestroyed()) return;
+  raton.atrapa = atrapa;
+  notch.setIgnoreMouseEvents(!atrapa);
+  if (!atrapa) notch.webContents.send('notch:fuera');
+}
+function revisarRaton(cursor = screen.getCursorScreenPoint()) {
+  if (!notch || notch.isDestroyed() || !notch.isVisible()) return;
+  if (raton.retenido) { aplicarRaton(true); return; }
+  const b = notch.getBounds();
+  const k = raton.ancho ? b.width / raton.ancho : 1; // de píxeles de la página a píxeles de pantalla
+  const x = (cursor.x - b.x) / k; const y = (cursor.y - b.y) / k;
+  aplicarRaton(raton.zonas.some(([zx, zy, zw, zh]) => x >= zx - 1 && x <= zx + zw + 1 && y >= zy - 1 && y <= zy + zh + 1));
+}
+ipcMain.on('notch:zonas', (_e, d) => { raton.zonas = Array.isArray(d && d.zonas) ? d.zonas.slice(0, 40) : []; raton.ancho = Number(d && d.ancho) || 0; revisarRaton(); });
+ipcMain.on('notch:raton', (_e, retener) => { raton.retenido = !!retener; revisarRaton(); });
 
 let arrastre = null;
 ipcMain.on('notch:arrastre', (_e, d) => {
@@ -364,6 +381,7 @@ function seguirCursor() {
   setInterval(() => {
     if (!notch || notch.isDestroyed() || !notch.isVisible()) return;
     const cursor = screen.getCursorScreenPoint();
+    revisarRaton(cursor);
     const ancla = leerConfig().ancla || anclaInicial();
     const dx = cursor.x - ancla.x;
     const dy = cursor.y - (ancla.y + ALTO_PASTILLA / 2);
@@ -371,7 +389,7 @@ function seguirCursor() {
     if (clave === ultimo) return;
     ultimo = clave;
     notch.webContents.send('cursor', { dx, dy });
-  }, 90);
+  }, 60);
 }
 
 // ---------- Ventana de ajustes ----------
