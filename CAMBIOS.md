@@ -2,6 +2,13 @@
 
 Cada Release de GitHub toma de acá la sección de su versión. Al subir de versión, sumar la sección nueva arriba de todo.
 
+## 1.1.17
+
+- **Ojos centrados** en el notch: el aviso de acceso remoto, aunque estuviera oculto, los corría a la izquierda.
+- Al escucharte, los ojos se inclinan hacia el otro lado y **dejan margen con el texto**.
+- **Jarvis ya no dice "hasta luego" cuando no entiende.** Si no hubo pedido (ruido, se activó sin querer), se apaga sin decir nada. Si hubo un pedido y no lo entendió, te pregunta.
+- El widget **Estado de la PC** del notch vuelve a verse.
+
 ## 1.1.16
 
 **Celular**
