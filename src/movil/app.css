@@ -645,8 +645,14 @@ button.ancho-lleno { width: 100%; min-height: 48px; border-radius: 12px; border:
 .w-estado .we-flecha { display: inline-flex; transform: rotate(180deg); color: var(--tenue); opacity: .6; }
 .wt-estado { min-height: 0 !important; }
 .wt-atajos { background: none !important; }
-.w-atajos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
-.w-atajos button { display: grid; justify-items: center; align-content: center; gap: 6px; min-height: 76px; border: 0; border-radius: 16px; background: var(--tarjeta); padding: 8px 4px; font-size: 12.5px; font-weight: 500; }
+.w-atajos { display: grid; grid-template-columns: repeat(var(--col, 4), minmax(0, 1fr)); gap: 8px; }
+.w-descargar { display: grid; gap: 8px; }
+.w-descargar .fichas-resp { display: flex; gap: 6px; flex-wrap: wrap; }
+.w-descargar .progreso { height: 4px; border-radius: 2px; background: var(--borde, #2a2f38); overflow: hidden; }
+.w-descargar .progreso i { display: block; height: 100%; background: var(--ojo); }
+.w-orden { margin-left: auto; min-width: 22px; height: 22px; border-radius: 11px; display: grid; place-items: center; background: var(--ojo); color: #000; font-size: 12px; font-weight: 700; }
+#catalogo .principal.ancho { width: 100%; margin-top: 8px; }
+.w-atajos button { display: grid; justify-items: center; align-content: center; gap: 6px; min-height: 68px; min-width: 0; border: 0; border-radius: 16px; background: var(--tarjeta); padding: 8px 4px; font-size: 12.5px; font-weight: 500; }
 .w-atajos button > span:last-child { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .w-sub { font-size: 12px; color: var(--tenue); font-weight: 600; }
 .w-hablar { align-content: center; }
@@ -687,3 +693,5 @@ video { background: #000; }
 .eb-agregar { display: flex; flex-wrap: wrap; gap: 6px; }
 .eb-agregar button { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 3px 12px 3px 3px; border-radius: 999px; border: 1px solid var(--linea); background: none; color: var(--texto); font-size: 13px; }
 .eb-agregar .eb-ic { width: 32px; height: 32px; }
+
+.arch-descargar { display: flex; align-items: center; gap: 10px; width: 100%; margin: 10px 0 4px; padding: 12px 14px; border: 1px dashed color-mix(in srgb, var(--ojo) 45%, transparent); border-radius: 14px; background: transparent; color: var(--ojo); font-weight: 600; }

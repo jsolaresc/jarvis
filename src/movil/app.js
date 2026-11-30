@@ -427,8 +427,8 @@ function ofrecerDescarga(link) {
   const pedir = async (modo, para, b) => {
     caja.querySelectorAll('button').forEach((x) => { x.disabled = true; });
     try {
-      const r = await api('/api/descargas', { metodo: 'POST', cuerpo: { url: link, modo, calidad: guardado.leer('descarga.calidad', '1080'), para } });
-      caja.remove(); sumar('jarvis', r.texto || 'Lo estoy bajando.'); seguirDescargas();
+      const r = await pedirDescarga(link, modo, para);
+      caja.remove(); sumar('jarvis', r.texto || 'Lo estoy bajando.');
     } catch (e) { caja.querySelectorAll('button').forEach((x) => { x.disabled = false; }); aviso(errorDe(e), { tipo: 'mal' }); }
   };
   const caja = h('li', { class: 'jarvis oferta' }, h('span', {}, `¿Cómo bajo lo de ${sitio}?`),
@@ -437,6 +437,31 @@ function ofrecerDescarga(link) {
       h('button', { type: 'button', onclick: (ev) => pedir('audio', 'celular', ev.currentTarget) }, 'Solo audio'),
       h('button', { type: 'button', onclick: (ev) => pedir('video', 'pc', ev.currentTarget) }, 'En la PC')));
   $('#mensajes').append(caja); $('#mensajes').scrollTop = 1e9;
+}
+// Bajar un link: el mismo pedido desde la Charla, la hoja "Descargar", el widget o un atajo.
+async function pedirDescarga(link, modo, para) {
+  const r = await api('/api/descargas', { metodo: 'POST', cuerpo: { url: link, modo, calidad: guardado.leer('descarga.calidad', '1080'), para } });
+  seguirDescargas();
+  return r;
+}
+// La hoja "Descargar": pegás el link (si ya hay uno copiado, aparece solo) y elegís cómo.
+async function abrirDescargar(link = '') {
+  const campo = entrada(link, { type: 'url', placeholder: 'https://…', inputmode: 'url', autocomplete: 'off' });
+  if (!link) { try { const l = linkDe(await navigator.clipboard.readText()); if (l) campo.value = l; } catch {} }
+  const como = elegirDe(guardado.leer('descarga.como', 'video-celular'), [
+    { valor: 'video-celular', nombre: 'Video, al celular' }, { valor: 'audio-celular', nombre: 'Solo el audio, al celular' }, { valor: 'video-pc', nombre: 'Video, en la PC' }, { valor: 'audio-pc', nombre: 'Solo el audio, en la PC' }]);
+  editor('Descargar', [campoEd('Link', campo), campoEd('Cómo', como)], [
+    { texto: 'Bajar', clase: 'principal', hacer: async () => {
+      const l = linkDe(campo.value);
+      if (!l) throw new Error('Pegá un link (YouTube, Instagram, TikTok, X…).');
+      guardado.escribir('descarga.como', como.value);
+      const [modo, para] = como.value.split('-');
+      const r = await pedirDescarga(l, modo, para);
+      aviso(r.texto || 'Lo estoy bajando.', { tipo: 'bien', accion: { texto: 'Ver', hacer: () => irAUbicacion('raiz') } });
+    } },
+    { texto: 'Cancelar', clase: 'texto', hacer: () => true },
+  ]);
+  setTimeout(() => { if (!campo.value) campo.focus(); }, 60);
 }
 async function pegarLink() {
   irA('charla');
@@ -465,7 +490,7 @@ function editarWhatsApp(para = '') {
 function menuAdjuntar() {
   abrirLista('', [
     { icono: 'whatsapp', nombre: 'WhatsApp', fn: () => editarWhatsApp() },
-    { icono: 'bajar', nombre: 'Bajar un video', fn: () => pegarLink() },
+    { icono: 'bajar', nombre: 'Descargar un video', fn: () => abrirDescargar() },
     { icono: 'subir', nombre: 'Subir un archivo a la PC', fn: () => $('#chat-archivo').click() },
     { icono: 'cerrar', nombre: 'Borrar la charla', fn: () => { charla = []; guardado.escribir('charla', charla); pintarCharla(); } },
   ]);
@@ -493,6 +518,8 @@ async function traer(d) {
   } finally { trayendo.delete(d.id); seguirDescargas(); if (hojaActual === 'archivos') pintarArchivos(); }
 }
 function pintarDescargas() {
+  // El widget "Descargar" grande muestra lo que se está bajando (sin pisar lo que estés escribiendo en él).
+  if (hojaActual === 'inicio' && !editando && widgets.some((w) => w.tipo === 'descargar' && w.alto === 2) && !(document.activeElement && document.activeElement.closest && document.activeElement.closest('.w-descargar'))) pintarInicio();
   const ul = $('#lista-descargas');
   const visibles = descargas.filter((d) => !(d.para === 'celular' && d.estado === 'listo' && !trayendo.has(d.id) && !d.bajar));
   ul.replaceChildren(...visibles.map((d) => {
@@ -910,13 +937,74 @@ function nombrePorDefecto() {
   return m && !/^K$/.test(m[1].trim()) ? m[1].trim().slice(0, 40) : 'Mi celular';
 }
 
+// ---------- Acciones: lo que se puede poner en un widget de atajos (o en un botón suelto) ----------
+// id → [ícono, nombre, qué hace]. Las rutinas, modos y frases se suman solos con "r:", "m:" y "f:".
+const ACCIONES = {
+  escritorio: ['tele', 'Escritorio', () => abrirEscritorio()],
+  mouse: ['mouse', 'Mouse', () => irA('control')],
+  camara: ['camara', 'Cámara', () => abrirCamara()],
+  clip: ['clip', 'Guardar clip', (b) => accionClip('guardar', b)],
+  captura: ['camara', 'Captura', (b) => accionClip('captura', b)],
+  descargar: ['bajar', 'Descargar', () => abrirDescargar()],
+  whatsapp: ['whatsapp', 'WhatsApp', () => editarWhatsApp()],
+  subir: ['subir', 'Subir a la PC', () => $('#chat-archivo').click()],
+  archivos: ['carpeta', 'Archivos', () => irAUbicacion('carpetas')],
+  nota: ['nota', 'Nota', () => irA('notas')],
+  recordatorio: ['alarma', 'Recordatorio', () => nuevoRecordatorio()],
+  agenda: ['calendario', 'Agenda', () => irA('agenda')],
+  silenciar: ['parlante', 'Silenciar', (b) => accion({ tipo: 'volumen', mudo: true }, b)],
+  pausa: ['pausa', 'Pausa / play', (b) => accion({ tipo: 'musica', accion: 'alternar' }, b)],
+  bloquear: ['candado', 'Bloquear', () => remoto({ tipo: 'bloquear' }, { avisar: true })],
+  suspender: ['suspender', 'Suspender', () => confirmarEnergia('suspender')],
+  apagar: ['apagar', 'Apagar', () => confirmarEnergia('apagar')],
+  prender: ['apagar', 'Prender', (b) => prenderPC(b)],
+};
+const ATAJOS_DE_SIEMPRE = ['escritorio', 'mouse', 'clip', 'descargar', 'whatsapp', 'bloquear'];
+function accionDe(id) {
+  const e = estado || {};
+  if (ACCIONES[id]) return ACCIONES[id];
+  if (id.startsWith('r:')) { const r = (e.rutinas || []).find((x) => x.id === id.slice(2)); return r ? [r.icono || 'rayo', primerNombre(r.nombre), (b) => accion({ tipo: 'rutina', id: r.id }, b)] : null; }
+  if (id.startsWith('m:')) { const m = (e.modos || []).find((x) => x.id === id.slice(2)); return m ? ['modos', m.nombre, (b) => accion({ tipo: 'modo', modo: m.id }, b)] : null; }
+  if (id.startsWith('f:')) { const t = id.slice(2); return ['charla', t.length > 14 ? `${t.slice(0, 13)}…` : t, () => decirAJarvis(t)]; }
+  return null;
+}
+// Elegir qué atajos muestra un widget: se tocan para sumar o sacar, en el orden en que se eligen.
+function elegirAtajos(w, alTerminar) {
+  const e = estado || {};
+  w.items = Array.isArray(w.items) ? w.items : [...ATAJOS_DE_SIEMPRE];
+  const MAX = 12;
+  const pintar = () => {
+    const op = (id, ic, nombre) => {
+      const n = w.items.indexOf(id);
+      return h('button', { type: 'button', class: `w-opcion${n >= 0 ? ' on' : ''}`, 'aria-pressed': String(n >= 0), onclick: () => {
+        if (n >= 0) w.items.splice(n, 1); else if (w.items.length < MAX) w.items.push(id); else { aviso(`Hasta ${MAX} atajos por widget.`); return; }
+        guardarWidgets(); pintarInicio(); pintar();
+      } }, h('span', { class: 'w-ic', html: svg(ic, 20) }), h('span', {}, nombre), n >= 0 ? h('span', { class: 'w-orden' }, String(n + 1)) : null);
+    };
+    $('#hw-titulo').textContent = `Atajos (${w.items.length})`;
+    $('#catalogo').replaceChildren(
+      h('div', { class: 'cat-grupo' }, h('span', { class: 'wa-et' }, 'Acciones'), ...Object.entries(ACCIONES).map(([id, [ic, t]]) => op(id, ic, t))),
+      (e.rutinas || []).length ? h('div', { class: 'cat-grupo' }, h('span', { class: 'wa-et' }, 'Rutinas'), ...e.rutinas.map((r) => op(`r:${r.id}`, r.icono || 'rayo', r.nombre))) : null,
+      (e.modos || []).length ? h('div', { class: 'cat-grupo' }, h('span', { class: 'wa-et' }, 'Modos'), ...e.modos.map((m) => op(`m:${m.id}`, 'modos', `Modo ${m.nombre.toLowerCase()}`))) : null,
+      h('div', { class: 'cat-grupo' }, h('span', { class: 'wa-et' }, 'Frases'),
+        ...w.items.filter((x) => x.startsWith('f:')).map((x) => op(x, 'charla', `"${x.slice(2)}"`)),
+        h('button', { type: 'button', class: 'w-opcion', onclick: () => { const t = (prompt('¿Qué le dice a Jarvis este botón? (por ejemplo: "poné música")') || '').trim().slice(0, 120); if (t && !w.items.includes(`f:${t}`)) { w.items.push(`f:${t}`); guardarWidgets(); pintarInicio(); pintar(); } } }, h('span', { class: 'w-ic', html: svg('mas', 20) }), h('span', {}, 'Una frase para Jarvis'))),
+      h('button', { type: 'button', class: 'principal ancho', onclick: () => (alTerminar ? alTerminar() : hojaW.close()) }, 'Listo'));
+  };
+  pintar();
+  if (!hojaW.open) hojaW.showModal();
+}
+
 // ---------- Inicio: widgets (como el panel del notch de la PC, en una grilla de 2 columnas) ----------
 // Cada celular tiene el suyo (se guarda en el celular). tam: 1 = media fila, 2 = fila entera. alto: 1 o 2.
 const COLORES_W = ['', '#6EE787', '#FFC857', '#FF8FA3', '#C3A6FF', '#6EA8FE', '#FF9F5A', '#FFFFFF'];
 // tams: anchos posibles (1 = media fila, 2 = fila entera); altos: 1 o 2 filas. grupo y detalle: para el catálogo.
 const TIPOS_W = {
   estado: { nombre: 'Estado de la PC', grupo: 'PC', icono: 'pc', tams: [2], altos: [1], unico: true },
-  atajos: { nombre: 'Atajos', grupo: 'Jarvis', icono: 'cuadricula', tams: [2], altos: [1, 2], unico: true },
+  atajos: { nombre: 'Atajos', detalle: 'Los botones que elijas: acciones, rutinas, modos o frases', grupo: 'Jarvis', icono: 'cuadricula', tams: [1, 2], altos: [1, 2] },
+  accion: { nombre: 'Un atajo', detalle: 'Un solo botón, de lo que elijas', grupo: 'Jarvis', icono: 'estrella', tams: [1, 2], altos: [1, 2], datos: 'accion' },
+  descargar: { nombre: 'Descargar', detalle: 'Pegar un link y bajarlo al celular o a la PC', grupo: 'Jarvis', icono: 'bajar', tams: [1, 2], altos: [1, 2], unico: true },
+  whatsapp: { nombre: 'WhatsApp', detalle: 'Mandar un mensaje desde la PC', grupo: 'Jarvis', icono: 'whatsapp', tams: [1, 2], altos: [1, 2] },
   hoy: { nombre: 'Para hoy', grupo: 'Información', icono: 'calendario', tams: [2], altos: [1, 2], unico: true },
   hablar: { nombre: 'Hablale a Jarvis', detalle: 'Escribí o hablá, y la respuesta aparece ahí', grupo: 'Jarvis', icono: 'mic', tams: [2], altos: [1, 2], unico: true, opciones: ['voz'] },
   reloj: { nombre: 'Reloj', detalle: 'La hora y el día', grupo: 'Información', icono: 'reloj', tams: [1, 2], altos: [1, 2], unico: true },
@@ -943,7 +1031,7 @@ const TIPOS_W = {
 const NOMBRE_TAM = (t, a) => (t === 2 ? (a === 2 ? 'Grande' : 'Ancho') : (a === 2 ? 'Alto' : 'Chico'));
 // Inicio responde "¿qué hago ahora?": cómo está la PC, pedirle algo, atajos y lo de hoy. Lo demás se agrega con Editar.
 const INICIO_DE_SIEMPRE = [
-  { tipo: 'hablar', tam: 2 }, { tipo: 'atajos', tam: 2, alto: 2 }, { tipo: 'hoy', tam: 2 }, { tipo: 'reloj', tam: 1 }, { tipo: 'clima', tam: 1 }, { tipo: 'musica', tam: 2 },
+  { tipo: 'hablar', tam: 2 }, { tipo: 'atajos', tam: 2, alto: 2, items: ATAJOS_DE_SIEMPRE }, { tipo: 'hoy', tam: 2 }, { tipo: 'reloj', tam: 1 }, { tipo: 'clima', tam: 1 }, { tipo: 'musica', tam: 2 },
 ];
 const idW = () => `w${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
 function normalizarW(w) {
@@ -1040,12 +1128,36 @@ function contenidoW(w) {
         h('span', { class: 'we-flecha', html: svg('atras', 16) }));
     }
     case 'atajos': {
-      const rs = [...(e.rutinas || [])].sort((a, b) => (b.rapida - a.rapida));
-      const items = [['tele', 'Escritorio', () => abrirEscritorio()], ['mouse', 'Mouse', () => irA('control')], ['clip', 'Guardar clip', (b) => accionClip('guardar', b)],
-        ...rs.map((r) => [r.icono || 'rayo', primerNombre(r.nombre), (b) => accion({ tipo: 'rutina', id: r.id }, b)]),
-        ['candado', 'Bloquear', () => remoto({ tipo: 'bloquear' }, { avisar: true })], ['camara', 'Cámara', () => abrirCamara()]].slice(0, w.alto === 2 ? 6 : 3);
-      return h('div', { class: 'w-atajos' }, ...items.map(([ic, t, fn]) => h('button', { type: 'button', onclick: (ev) => fn(ev.currentTarget) }, h('span', { class: 'w-ic', html: svg(ic, 22) }), h('span', {}, t))));
+      const porFila = w.tam === 2 ? 4 : 2;
+      const items = (Array.isArray(w.items) ? w.items : ATAJOS_DE_SIEMPRE).map(accionDe).filter(Boolean).slice(0, porFila * (w.alto === 2 ? 2 : 1));
+      if (!items.length) return h('button', { type: 'button', class: 'w-info tenue', onclick: () => elegirAtajos(w) }, 'Elegí tus atajos');
+      return h('div', { class: 'w-atajos', style: `--col:${porFila}` }, ...items.map(([ic, t, fn]) => h('button', { type: 'button', onclick: (ev) => fn(ev.currentTarget) }, h('span', { class: 'w-ic', html: svg(ic, 22) }), h('span', {}, t))));
     }
+    case 'accion': {
+      const a = accionDe(w.accion || '');
+      return a ? boton(a[0], a[1], a[2]) : boton('estrella', 'Atajo borrado', () => {});
+    }
+    case 'descargar': {
+      if (!(w.tam === 2)) return boton('bajar', 'Descargar', () => abrirDescargar());
+      const campo = h('input', { type: 'url', placeholder: 'Pegá un link', inputmode: 'url', autocomplete: 'off', 'aria-label': 'Link para descargar' });
+      const bajar = async (modo, para, b) => {
+        const l = linkDe(campo.value);
+        if (!l) { abrirDescargar(); return; }
+        if (b) b.disabled = true;
+        try { const r = await pedirDescarga(l, modo, para); campo.value = ''; aviso(r.texto || 'Lo estoy bajando.', { tipo: 'bien', accion: { texto: 'Ver', hacer: () => irAUbicacion('raiz') } }); }
+        catch (x) { aviso(errorDe(x), { tipo: 'mal' }); } finally { if (b) b.disabled = false; }
+      };
+      const pegar = h('button', { type: 'button', class: 'icono', 'aria-label': 'Pegar el link copiado', html: svg('link', 20), onclick: async () => { try { const l = linkDe(await navigator.clipboard.readText()); if (l) campo.value = l; else aviso('No hay un link copiado.'); } catch { campo.focus(); } } });
+      const activas = w.alto === 2 ? descargas.filter((d) => d.estado === 'bajando' || d.estado === 'espera' || trayendo.has(d.id)).slice(0, 2) : [];
+      return h('div', { class: 'w-descargar' },
+        h('div', { class: 'w-nota' }, campo, pegar),
+        h('div', { class: 'fichas-resp' },
+          h('button', { type: 'button', class: 'on', onclick: (ev) => bajar('video', 'celular', ev.currentTarget) }, 'Video'),
+          h('button', { type: 'button', onclick: (ev) => bajar('audio', 'celular', ev.currentTarget) }, 'Audio'),
+          h('button', { type: 'button', onclick: (ev) => bajar('video', 'pc', ev.currentTarget) }, 'En la PC')),
+        ...activas.map((d) => { const t = trayendo.get(d.id); const pct = t !== undefined ? Math.round(t * 100) : d.pct || 0; return h('div', { class: 'w-fila' }, h('span', {}, h('b', {}, d.nombre || 'Video'), h('small', {}, `${pct}%`)), h('div', { class: 'progreso' }, h('i', { style: `width:${pct}%` }))); }));
+    }
+    case 'whatsapp': return boton('whatsapp', w.para ? `WhatsApp a ${w.para}` : 'WhatsApp', () => editarWhatsApp(w.para || ''));
     case 'hoy': {
       const hoyStr = new Date().toDateString();
       const evs = (datosInicio.agenda || []).filter((x) => x.fin > Date.now() && new Date(x.inicio).toDateString() === hoyStr).map((x) => ({ ic: 'calendario', t: x.titulo, sub: enCuanto(x), k: x.inicio }));
@@ -1531,6 +1643,9 @@ function ajustesWidget(id) {
     h('div', { class: 'wa-grupo' }, h('span', { class: 'wa-et' }, 'Color'),
       h('div', { class: 'wa-colores', role: 'radiogroup', 'aria-label': 'Color' }, COLORES_W.map((c) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(w.color === c), 'aria-label': c ? `Color ${c}` : 'Color de siempre', class: `wa-color${w.color === c ? ' on' : ''}`, style: `--c:${c || 'var(--ojo)'}`, onclick: () => { w.color = c; aplicar(); } })))),
     (t.opciones || []).includes('voz') ? h('label', { class: 'wa-opcion' }, Object.assign(h('input', { type: 'checkbox', onchange: (ev) => { w.voz = ev.target.checked; guardarWidgets(); } }), { checked: !!w.voz }), h('span', {}, 'Leer la respuesta en voz alta en el celular')) : null,
+    w.tipo === 'atajos' ? h('button', { type: 'button', class: 'w-opcion', onclick: () => elegirAtajos(w, () => ajustesWidget(id)) }, h('span', { class: 'w-ic', html: svg('cuadricula', 20) }), h('span', {}, 'Elegir los atajos')) : null,
+    w.tipo === 'accion' ? h('button', { type: 'button', class: 'w-opcion', onclick: () => elegirUnaAccion((a) => { w.accion = a; aplicar(); }) }, h('span', { class: 'w-ic', html: svg('estrella', 20) }), h('span', {}, 'Cambiar el atajo')) : null,
+    w.tipo === 'whatsapp' ? h('button', { type: 'button', class: 'w-opcion', onclick: () => { const p = prompt('¿A quién? (vacío: elegís cada vez)', w.para || ''); if (p === null) return; w.para = p.trim().slice(0, 80); aplicar(); } }, h('span', { class: 'w-ic', html: svg('whatsapp', 20) }), h('span', {}, w.para ? `Para: ${w.para}` : 'Fijar un contacto')) : null,
     w.tipo === 'frase' ? h('button', { type: 'button', class: 'w-opcion', onclick: () => { const tx = (prompt('¿Qué le dice a Jarvis?', w.texto || '') || '').trim(); if (!tx) return; w.texto = tx.slice(0, 300); w.nombre = ((prompt('Nombre del botón', w.nombre || tx.slice(0, 24)) || w.nombre || tx).trim()).slice(0, 30); aplicar(); } }, h('span', { class: 'w-ic', html: svg('charla', 20) }), h('span', {}, `Cambiar el atajo ("${w.texto || ''}")`)) : null,
     h('div', { class: 'wa-grupo' }, h('span', { class: 'wa-et' }, 'Lugar'),
       h('div', { class: 'wa-orden' },
@@ -1586,6 +1701,8 @@ function catalogo() {
         $('#catalogo').replaceChildren(...(e.modos || []).map((m) => opcion('modos', m.nombre, () => sumarWidget({ tipo: 'modo', tam: 1, modo: m.id }))));
         return;
       }
+      if (t.datos === 'accion') { elegirUnaAccion((a) => sumarWidget({ tipo: 'accion', tam: 1, accion: a })); return; }
+      if (k === 'atajos') { const w = { tipo: 'atajos', tam: 2, items: [] }; elegirAtajos(w, () => sumarWidget(w)); return; }
       if (t.datos === 'frase') {
         const texto = (prompt('¿Qué le decís a Jarvis con este botón? (por ejemplo: "poné música")') || '').trim();
         if (!texto) return;
@@ -1599,6 +1716,17 @@ function catalogo() {
   hojaW.showModal();
 }
 $('#sumar-widget').addEventListener('click', catalogo);
+// Elegir una sola acción (para el widget "Un atajo").
+function elegirUnaAccion(listo) {
+  const e = estado || {};
+  const op = (id, ic, nombre) => h('button', { type: 'button', class: 'w-opcion', onclick: () => listo(id) }, h('span', { class: 'w-ic', html: svg(ic, 20) }), h('span', {}, nombre));
+  $('#hw-titulo').textContent = '¿Qué atajo?';
+  $('#catalogo').replaceChildren(
+    h('div', { class: 'cat-grupo' }, h('span', { class: 'wa-et' }, 'Acciones'), ...Object.entries(ACCIONES).map(([id, [ic, t]]) => op(id, ic, t))),
+    (e.rutinas || []).length ? h('div', { class: 'cat-grupo' }, h('span', { class: 'wa-et' }, 'Rutinas'), ...e.rutinas.map((r) => op(`r:${r.id}`, r.icono || 'rayo', r.nombre))) : null,
+    (e.modos || []).length ? h('div', { class: 'cat-grupo' }, h('span', { class: 'wa-et' }, 'Modos'), ...e.modos.map((m) => op(`m:${m.id}`, 'modos', `Modo ${m.nombre.toLowerCase()}`))) : null);
+  if (!hojaW.open) hojaW.showModal();
+}
 // Una sola vez: los que ya tenían el inicio armado reciben "Hablale a Jarvis" arriba de todo.
 if (!guardado.leer('inicio.hablar', false)) { guardado.escribir('inicio.hablar', true); if (!widgets.some((w) => w.tipo === 'hablar')) { widgets.unshift(normalizarW({ tipo: 'hablar', tam: 2 })); guardarWidgets(); } }
 
@@ -1729,6 +1857,10 @@ function fichas(sel, alCambiar) {
 const itemMas = (ic, t, fn, extra) => h('button', { type: 'button', class: 'mas-item', onclick: fn }, h('span', { class: 'ic', html: svg(ic) }), h('span', { class: 'datos' }, h('b', {}, t), extra ? h('span', {}, extra) : null), h('span', { class: 'flecha', html: svg('atras', 16) }));
 function pintarMas() {
   $('#mas-lista').replaceChildren(
+    h('h3', { class: 'sub' }, 'Hacer'),
+    itemMas('bajar', 'Descargar', () => abrirDescargar()),
+    itemMas('whatsapp', 'WhatsApp', () => editarWhatsApp()),
+    itemMas('subir', 'Subir un archivo a la PC', () => $('#chat-archivo').click()),
     h('h3', { class: 'sub' }, 'Organizar'),
     itemMas('calendario', 'Agenda', () => irA('agenda')),
     itemMas('rayo', 'Rutinas', () => irA('rutinas')),
@@ -1738,6 +1870,8 @@ function pintarMas() {
   );
 }
 pintarMas();
+$('#arch-descargar').innerHTML = `${svg('bajar', 18)}<span>Descargar un video</span>`;
+$('#arch-descargar').addEventListener('click', () => abrirDescargar());
 document.querySelectorAll('.volver-mas').forEach((b) => { b.innerHTML = svg('atras', 22); b.addEventListener('click', () => irA('mas')); });
 document.querySelectorAll('.volver-pc').forEach((b) => { b.innerHTML = svg('atras', 22); b.addEventListener('click', () => irA('pc')); });
 $('#h-actualizar').innerHTML = svg('actualizar', 20);

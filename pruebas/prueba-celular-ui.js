@@ -187,6 +187,24 @@ async function hasta(fn, ms = 20000, que = '') {
     assert.strictEqual(await p.locator('#widgets .widget').count(), antes + 1, 'deshacer');
     await p.locator('#widgets .widget').last().locator('button[aria-label^="Sacar"]').click();
     await p.screenshot({ path: path.join(SALIDA, '6a-celular-inicio-editando.png'), fullPage: true });
+    // Atajos a medida: se eligen uno por uno (acciones, rutinas, modos, frases) y el widget muestra esos, en ese orden.
+    await p.locator('#widgets .widget:has(.w-atajos)').first().click();
+    await p.click('#catalogo button:has-text("Elegir los atajos")');
+    await p.click('#catalogo button:has-text("Escritorio")'); // lo saca
+    await p.click('#catalogo button:has-text("Cámara")'); // lo suma al final
+    await p.click('#catalogo button:has-text("Listo")');
+    await p.click('#hw-cerrar').catch(() => {});
+    const atajos = await p.locator('.w-atajos button').allTextContents();
+    assert.ok(!atajos.includes('Escritorio') && atajos[atajos.length - 1] === 'Cámara', `atajos elegidos: ${atajos.join(', ')}`);
+    // Widgets que volvieron: Descargar (grande, con el link a mano) y WhatsApp.
+    await p.click('#sumar-widget');
+    await p.click('#catalogo button:has-text("Descargar")');
+    await hasta(() => p.locator('.w-descargar').count(), 3000, 'widget Descargar');
+    await p.click('#sumar-widget');
+    await p.click('#catalogo button:has-text("WhatsApp")');
+    await hasta(() => p.locator('#widgets .widget').last().locator('text=WhatsApp').count(), 3000, 'widget WhatsApp');
+    await p.screenshot({ path: path.join(SALIDA, '6a2-celular-widgets-nuevos.png'), fullPage: true });
+    for (const sel of ['.widget:has(.w-descargar)', '.widget:has-text("WhatsApp")']) await p.locator(`#widgets ${sel}`).last().locator('button[aria-label^="Sacar"]').click();
     // Tocar un widget (editando): tamaño y color.
     await p.locator('#widgets .wt-reloj').click();
     await hasta(() => p.locator('#hoja-widgets[open] .wa-tam').count(), 3000, 'ajustes del widget');
