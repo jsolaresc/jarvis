@@ -2,6 +2,17 @@
 
 Cada Release de GitHub toma de acá la sección de su versión. Al subir de versión, sumar la sección nueva arriba de todo.
 
+## 1.1.16
+
+**Celular**
+- **Descargar vuelve a tener pantalla.** Desde Archivos, desde Más o con el widget Descargar: pegás el link y elegís video o audio, al celular o en la PC. Si ya tenés un link copiado, aparece solo.
+- **Atajos a medida.** En el widget de Atajos elegís qué botones ver y en qué orden: acciones (escritorio, mouse, cámara, clip, descargar, WhatsApp, apagar…), rutinas, modos o frases para Jarvis. Podés tener varios widgets de atajos.
+- Widgets nuevos: **Un atajo** (un solo botón) y **WhatsApp** (con un contacto fijo, si querés).
+- Más tiene una sección "Hacer": Descargar, WhatsApp y Subir un archivo a la PC.
+
+**PC**
+- **"Remoto activo" solo aparece mientras de verdad pasa algo.** Una conexión abierta sin datos (un video en pausa, o Tailscale que la deja abierta después de cerrar la app) ya no cuenta. El escritorio remoto se corta solo si el celular desaparece por 20 segundos.
+
 ## 1.1.15
 
 - **Clips: encuadre a mano.** El recuadro se arrastra sobre el video y se achica o agranda desde las esquinas. Formatos 16:9, 9:16, 1:1, 4:5 y Libre (en Libre también se estira desde los bordes). Ahora funciona con videos verticales.
