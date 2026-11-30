@@ -667,7 +667,7 @@ function pintarClips(e) {
 // Los que ya existen en la página (escribir, novedades, acciones rápidas, clips, música, modos) se muestran, ordenan y achican con CSS;
 // los sueltos (una rutina, un atajo de voz, clips en botones, nota rápida, próximo evento) se crean acá. Lo que está vacío no se ve.
 const ESTATICOS = { texto: 'w-texto', novedades: 'w-novedades', rutinas: 'w-rutinas', clips: 'w-clips', musica: 'w-musica', modos: 'w-modos' };
-const SUELTOS = new Set(['leer-avisos', 'cast', 'rutina', 'frase', 'captura', 'clip-guardar', 'clip-grabar', 'grabar-pantalla', 'grabar-ventana', 'grabar-recuadro', 'clip-enviar', 'nota-voz', 'nota', 'agenda', 'abrir', 'modo', 'volumen', 'notas', 'reloj', 'clima', 'titulo']);
+const SUELTOS = new Set(['leer-avisos', 'cast', 'rutina', 'frase', 'captura', 'clip-guardar', 'clip-grabar', 'grabar-pantalla', 'grabar-ventana', 'grabar-recuadro', 'clip-enviar', 'nota-voz', 'nota', 'agenda', 'abrir', 'modo', 'volumen', 'notas', 'reloj', 'clima', 'titulo', 'pc']);
 const tiles = new Map(); // id del widget -> { el, tipo, html }
 let rutinasTodas = [];
 

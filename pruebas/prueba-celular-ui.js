@@ -88,6 +88,9 @@ async function hasta(fn, ms = 20000, que = '') {
     const notch = await hasta(() => ctxPC.pages().find((p) => p.url().includes('notch.html')), 20000, 'notch');
     await hasta(() => fetch(`http://127.0.0.1:${PUERTO}/api/hola`).then((r) => r.ok), 20000, 'servidor del celular');
     // Caras: los mismos ojos cambian de tamaño según lo que dice (cada una distinta de la neutra), y al escuchar se inclinan.
+    // En reposo los ojos quedan en el centro de la pastilla (el aviso de acceso oculto no ocupa lugar).
+    const centro = await notch.evaluate(() => { const o = document.getElementById('ojos'); o.style.setProperty('--mx', 0); o.style.setProperty('--my', 0); const a = o.getBoundingClientRect(); const p = document.getElementById('pastilla').getBoundingClientRect(); return (a.left + a.width / 2) - (p.left + p.width / 2); });
+    assert.ok(Math.abs(centro) <= 1.5, `ojos centrados en reposo (corridos ${centro.toFixed(1)} px)`);
     const medir = () => notch.evaluate(() => [...document.querySelectorAll('#notch .ojo')].map((o) => { const r = o.getBoundingClientRect(); return `${Math.round(r.width)}x${Math.round(r.height)}`; }).join(' '));
     const neutra = await medir();
     for (const cara of ['feliz', 'triste', 'sorprendido', 'esceptico', 'concentrado', 'guino', 'asombro']) {
@@ -101,6 +104,10 @@ async function hasta(fn, ms = 20000, que = '') {
     await new Promise((r) => setTimeout(r, 450));
     const [izq, der] = (await medir()).split(' ').map((x) => Number(x.split('x')[1]));
     assert.ok(der > izq + 3, `escuchando: un ojo más abierto (${izq} / ${der})`);
+    await notch.evaluate(() => { document.getElementById('notch').classList.add('activo'); document.getElementById('leyenda').textContent = 'Te escucho…'; document.getElementById('ojos').style.setProperty('--mx', 5); });
+    await new Promise((r) => setTimeout(r, 450));
+    const hueco = await notch.evaluate(() => document.getElementById('leyenda').getBoundingClientRect().left - document.getElementById('ojos').getBoundingClientRect().right);
+    assert.ok(hueco >= 8, `escuchando: margen entre los ojos y el texto (${hueco.toFixed(1)} px)`);
     await notch.screenshot({ path: path.join(SALIDA, '0-escuchando.png') });
     await notch.evaluate(() => { document.getElementById('notch').dataset.fase = 'reposo'; });
     await notch.evaluate(() => window.jarvis.pedir('ajustes:abrir', 'celular'));

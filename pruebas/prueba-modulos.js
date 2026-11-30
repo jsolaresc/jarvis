@@ -430,6 +430,24 @@ prueba('una clave inválida se informa clarito, y sin ningún modelo configurado
   } finally { await groq.cerrar(); }
 });
 
+prueba('activación sin querer: se apaga callado; despedida: se despide; y no se despide por no entender', async () => {
+  cerebro.configurar({ estado() {}, salida() {}, cortar() {}, texto() {}, modo: () => 'normal', vozDeWindows: async () => {}, programas: () => [] });
+  let motivo = 'sin_pedido';
+  const groq = await servidorFalso(47961, (p) => (p.json.messages[p.json.messages.length - 1].role === 'tool' ? respuesta({ content: 'Hasta luego.' }) : respuesta(llamada('terminar_conversacion', { motivo }))));
+  try {
+    usarIA({ groq: { clave: 'g', url: 'http://127.0.0.1:47961' } });
+    const s = { historial: [] };
+    await cerebro.decidir('mm sí no sé qué onda la tele', s);
+    assert.ok(s.terminar && s.silencio, 'sin pedido: se cierra sin hablar (aunque el modelo escriba "Hasta luego")');
+    motivo = 'despedida';
+    const s2 = { historial: [] };
+    await cerebro.decidir('bueno eso sería todo por hoy', s2);
+    assert.ok(s2.terminar && !s2.silencio, `despedida: contesta corto (${JSON.stringify({ t: s2.terminar, s: s2.silencio })})`);
+    const sistema = groq.pedidos[0].json.messages[0].content;
+    assert.match(sistema, /no lo entendiste, NO cierres/);
+  } finally { await groq.cerrar(); }
+});
+
 prueba('un pedido libre: el modelo usa una herramienta, se ejecuta y contesta con el resultado', async () => {
   let modo = null;
   acciones.configurar({ decir() {}, fijarModo: (m) => { modo = m; }, pedirAlNotch: async () => { throw new Error('sin notch'); } });
@@ -3267,6 +3285,15 @@ prueba('prender la PC: usa la placa de cable de verdad, no una virtual (WSL, Hyp
   assert.deepStrictEqual(l.map((x) => x.placa), ['Ethernet', 'Wi-Fi']);
   assert.strictEqual(l[0].broadcast, '192.168.0.255');
   assert.strictEqual(l[1].wifi, true);
+});
+
+prueba('el notch sabe dibujar todos los widgets que se pueden agregar', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'widgets.js'), 'utf8');
+  const tipos = [...src.matchAll(/^ {2}'?([a-z-]+)'?: \{ grupo/gm)].map((m) => m[1]);
+  const notchJs = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'notch.js'), 'utf8');
+  const dibuja = new Set([...notchJs.match(/const ESTATICOS = \{([^}]*)\}/)[1].matchAll(/([a-z-]+):/g)].map((m) => m[1]).concat([...notchJs.match(/const SUELTOS = new Set\(\[([^\]]*)\]/)[1].matchAll(/'([a-z-]+)'/g)].map((m) => m[1])));
+  assert.ok(tipos.length > 10);
+  assert.deepStrictEqual(tipos.filter((t) => !dibuja.has(t)), [], 'widgets que se pueden agregar pero no se ven');
 });
 
 prueba('caras: cada frase con la suya, y el estilo de la canción se pregunta una sola vez', async () => {

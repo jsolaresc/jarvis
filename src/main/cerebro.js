@@ -82,7 +82,7 @@ function herramientas() {
     funcion('controlar_musica', 'Controla la música que está sonando.', { accion: cadena('Qué hacer.', ['pausar', 'reanudar', 'siguiente', 'anterior']) }, ['accion']),
     funcion('mirar_camara', 'Solo para describir lo que ve la webcam. Para mandar foto: enviar_foto_whatsapp.'),
     funcion('mirar_pantalla', 'Mira la pantalla del usuario ("¿qué estoy viendo?").'),
-    funcion('terminar_conversacion', 'Cierra la conversación (despedida o nada más que hacer).'),
+    funcion('terminar_conversacion', 'Cierra la conversación.', { motivo: cadena('despedida o sin_pedido (ruido, sin querer).', ['despedida', 'sin_pedido']) }, ['motivo']),
   ];
   if (c.salidasAudio.length) lista.push(funcion('cambiar_salida_audio', 'Cambia la salida de sonido de la PC.', { salida: cadena('Nombre de la salida.') }, ['salida']));
   if (c.teles.length) {
@@ -116,7 +116,7 @@ function instrucciones() {
     'Lo que escribas se dice en voz alta: español rioplatense (voseo), cálido y directo, una o dos frases cortas, sin listas, símbolos ni emojis.',
     personalidad ? `Personalidad de la voz que estás usando: seguila al hablar (modismos, tono, humor); tiene prioridad sobre el estilo de arriba, pero sin dejar de cumplir bien lo que te piden ni inventar datos. ${personalidad}` : null,
     'El pedido llega transcripto de la voz y puede tener errores de oído: interpretá lo más razonable (un nombre parecido al de una rutina o un contacto es ese).',
-    'Si no parece un pedido (ruido, activación sin querer), llamá a terminar_conversacion sin contestar. No inventes rutinas ni contactos que no estén en las listas.',
+    'Sin pedido (ruido, activación sin querer): terminar_conversacion motivo "sin_pedido", sin hablar. Pedido que no entendiste: no lo entendiste, NO cierres; preguntá corto. "despedida" solo si se despide. No inventes rutinas ni contactos que no estén en las listas.',
     'Si piden hacer algo, usá la herramienta que corresponda (el sistema se encarga de pedir confirmación cuando hace falta) y después confirmá en pocas palabras. Si una herramienta da error, contalo simple. No digas que hiciste algo si no lo confirmó.',
     'Para WhatsApp, redactá el mensaje como lo escribiría el usuario ("Estoy jugando, después te llamo"), no como un asistente. Se le puede escribir a cualquier contacto o grupo de su WhatsApp: pasá el nombre tal como lo dijo, sin verificarlo vos. Si no queda claro a quién o qué decir, preguntá.',
     '"Poné tal cosa": si es una canción, un artista o un género va con reproducir_musica; si es una serie, película, dibujo o programa va con ver_contenido; si es un equipo de fútbol, ver_partido.',
@@ -329,7 +329,11 @@ async function usar(nombre, a, s, confirmado = false) {
     case 'clips': return acciones.ejecutarPaso({ tipo: 'clip', accion: a.accion, segundos: a.segundos, contacto: a.contacto, ultimo: !!a.ultimo }, voz);
     case 'crear_evento': return acciones.ejecutarPaso({ tipo: 'evento', titulo: a.titulo, inicio: a.inicio, duracionMin: a.duracion_min, todoElDia: !!a.todo_el_dia, lugar: a.lugar }, voz);
     case 'controlar_musica': return acciones.ejecutarPaso({ tipo: 'musica_control', accion: a.accion }, voz);
-    case 'terminar_conversacion': s.terminar = true; return 'Listo. Despedite en una frase corta.';
+    case 'terminar_conversacion':
+      s.terminar = true;
+      if ((a || {}).motivo === 'despedida') return 'Listo. Despedite en una frase corta.';
+      s.silencio = true; // no era un pedido: se apaga sin decir nada (aunque el modelo igual escriba algo)
+      return 'Listo. No contestes nada.';
     default: throw new Error(`Herramienta desconocida: ${nombre}`);
   }
 }
@@ -434,7 +438,7 @@ async function resolverPendiente(dicho, s) {
 }
 
 async function decidir(dicho, s) {
-  s.terminar = false; s.viendo = false; s.foto = null; s.fotoTipo = ''; s.ventana = ''; s.fotoEnviada = false; s.preguntar = null; s.dichoActual = dicho;
+  s.terminar = false; s.silencio = false; s.viendo = false; s.foto = null; s.fotoTipo = ''; s.ventana = ''; s.fotoEnviada = false; s.preguntar = null; s.dichoActual = dicho;
   if (s.pendiente) {
     const r = await resolverPendiente(dicho, s);
     if (r) { s.historial.push({ role: 'user', content: dicho }, { role: 'assistant', content: r.texto || 'Listo.' }); return { texto: r.texto, terminar: !!r.terminar }; }
@@ -550,6 +554,7 @@ class Sesion {
     let r;
     const antes = acciones.contadores();
     try { r = await decidir(dicho, this); } catch (e) { r = { texto: `Algo falló: ${e.message}` }; historial.anotar(e.stack || e.message, { error: true, entrada }); }
+    if (this.silencio) { this.silencio = false; historial.anotar('No era un pedido: me apagué sin decir nada.', { entrada }); r = { texto: '', terminar: true }; }
     historial.terminar(entrada, { respuesta: r.texto, ok: /^(No pude|Algo falló|Eso no lo puedo resolver)/.test(r.texto || '') ? false : undefined });
     this.origen = 'voz';
     if (this.cerrada) return;
