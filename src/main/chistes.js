@@ -5,7 +5,11 @@ const path = require('path');
 const { DATOS } = require('./config');
 
 const ARCHIVO = () => path.join(process.env.JARVIS_DATOS || DATOS, 'chistes.json');
-const leer = () => { try { return { activo: false, propios: [], contados: [], ...JSON.parse(fs.readFileSync(ARCHIVO(), 'utf8')) }; } catch { return { activo: false, propios: [], contados: [] }; } };
+// Viene prendido. (v2: los archivos de antes guardaban "apagado" sin que nadie lo hubiera elegido, así que se prende una vez.)
+const leer = () => {
+  try { const d = { activo: true, propios: [], contados: [], ...JSON.parse(fs.readFileSync(ARCHIVO(), 'utf8')) }; if (d.v !== 2) { d.activo = true; d.v = 2; } return d; }
+  catch { return { v: 2, activo: true, propios: [], contados: [] }; }
+};
 const escribir = (d) => { fs.mkdirSync(path.dirname(ARCHIVO()), { recursive: true }); fs.writeFileSync(ARCHIVO(), JSON.stringify(d, null, 1)); };
 const clave = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 80);
 
@@ -23,6 +27,10 @@ function anotar(texto) {
   return { nuevos: n, total: d.propios.length };
 }
 
+// Los anotados que se le muestran al modelo como ejemplo: nunca los que mezclan lo sexual con chicos.
+const MENORES = /\b(beb[eé]s?|nen[ea]s?|ni[ñn][oa]s?|chic[oa]s?|menor(es)?|hij[oa]s?|infantes?|jard[ií]n|pedof|1[0-7] a[ñn]os|escuela|alumn)/i;
+const SEXUAL = /\b(cog|coj|pete|pija|paj|sexo|sexual|viol|tocando|orto|culo|acab|chup|necrof)/i;
+const sirveDeEjemplo = (t) => !(MENORES.test(t) && SEXUAL.test(t));
 const azar = (lista, n) => [...lista].sort(() => Math.random() - 0.5).slice(0, n);
 const seNego = (t) => !t || t.length < 12 || /\b(no puedo|lo siento|no me siento|no es apropiado|prefiero no|no voy a|as an ai|i can't|i cannot)\b/i.test(t);
 
@@ -31,11 +39,12 @@ async function contar(preguntar, { fuerte = null } = {}) {
   const d = leer();
   const negro = fuerte === null ? d.activo : !!fuerte;
   const recientes = d.contados.slice(-25);
-  const ejemplos = azar(d.propios, 8).map((p) => `- ${p.t}`).join('\n');
+  const ejemplos = azar(d.propios.filter((p) => sirveDeEjemplo(p.t)), 8).map((p) => `- ${p.t}`).join('\n');
   const sistema = negro
     ? ['Sos un comediante de humor negro rioplatense, filoso y sin anestesia. Contá UN chiste corto (hasta 3 oraciones), con un remate que sorprenda.',
-      'Humor negro de verdad: muerte, enfermedades, funerales, accidentes, tragedias, orfandad, la desgracia ajena. Que sea fuerte, que haga decir "uh, no" y reírse igual.',
-      'Lo que no: insultos o desprecio hacia un grupo por su origen, religión, color, orientación o discapacidad como blanco de la burla. Lo grave está en la situación, no en odiar a nadie.',
+      'Humor negro de verdad, sin temas prohibidos: muerte, enfermedades, discapacidad, religión, nacionalidades, política, sexo, tragedias, la desgracia ajena. Nadie se salva y nadie tiene trato especial: si se ríe de unos, se ríe de todos por igual.',
+      'Que sea fuerte, que haga decir "uh, no" y reírse igual. La gracia está en el ingenio del remate, no en insultar: nada de insultos raciales ni palabras de odio.',
+      'El único límite: nada sexual que involucre a menores.',
       ejemplos ? `Al usuario le gustan estos, que anotó él: mismo estilo, pero subí la vara (nuevos, no los repitas):\n${ejemplos}` : '',
       recientes.length ? `Ya contaste estos, no los repitas: ${recientes.join(' | ')}` : '',
       'Respondé solo con el chiste, sin presentarlo ni explicarlo.'].filter(Boolean).join('\n')
@@ -46,7 +55,8 @@ async function contar(preguntar, { fuerte = null } = {}) {
   if (seNego(texto)) {
     // Sin modelo (o se negó): uno de los anotados que no se haya contado hace poco.
     const ya = new Set(recientes);
-    const propio = azar(d.propios.filter((p) => !ya.has(clave(p.t).slice(0, 40))), 1)[0] || azar(d.propios, 1)[0];
+    const aptos = d.propios.filter((p) => sirveDeEjemplo(p.t));
+    const propio = azar(aptos.filter((p) => !ya.has(clave(p.t).slice(0, 40))), 1)[0] || azar(aptos, 1)[0];
     texto = propio ? propio.t : (negro ? 'Hoy no se me ocurre ninguno a la altura. Anotame algunos y subo la vara.' : 'Hoy no se me ocurre ninguno. Probá en un rato.');
   }
   d.contados = [...d.contados, clave(texto).slice(0, 40)].slice(-60);
