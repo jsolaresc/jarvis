@@ -264,4 +264,4 @@ const voces = () => [
 ];
 cargarPropias();
 
-module.exports = { CARPETA, CATALOGO, alCambiar, estado, instalado, rutas, bajar, bajarVarios, idDeVoz, voces, registrarVozPropia, olvidarVozPropia, cargarPropias, datosEspeak, esPropia };
+module.exports = { abrir, CARPETA, CATALOGO, alCambiar, estado, instalado, rutas, bajar, bajarVarios, idDeVoz, voces, registrarVozPropia, olvidarVozPropia, cargarPropias, datosEspeak, esPropia };

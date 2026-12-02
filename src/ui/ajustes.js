@@ -406,6 +406,53 @@ function nuevoPersonaje() {
   guardar(); pintar();
 }
 
+// ---------- Voces gratis para bajar: elegir, escuchar e instalar, sin entrenar nada ----------
+const galeria = { lista: null, error: '', idioma: 'es', bajando: {}, sonando: null };
+async function cargarGaleria() {
+  try { galeria.lista = await pedir('voces:galeria'); galeria.error = ''; } catch (e) { galeria.error = e.message; }
+  if (seccion === 'voz') pintar();
+}
+jarvis.escuchar('galeria-progreso', ({ clave, pct }) => {
+  galeria.bajando[clave] = pct;
+  const barra = document.querySelector(`[data-galeria="${clave}"] .gal-pct`);
+  if (barra) barra.textContent = `${pct} %`;
+});
+function vistaGaleria() {
+  if (!galeria.lista && !galeria.error) { cargarGaleria(); return [h('h2', {}, 'Voces gratis para bajar'), h('p', { class: 'bajada cargando' }, 'Buscando voces…')]; }
+  if (galeria.error) return [h('h2', {}, 'Voces gratis para bajar'), h('p', { class: 'nota mal' }, galeria.error), boton('Probar de nuevo', () => { galeria.error = ''; cargarGaleria(); pintar(); }, 'chico')];
+  const idiomas = [...new Map(galeria.lista.map((v) => [v.idioma, v.idiomaNombre])).entries()];
+  const lista = galeria.lista.filter((v) => v.idioma === galeria.idioma);
+  const fila = (v) => {
+    const bajando = galeria.bajando[v.clave];
+    const escuchar = boton(galeria.sonando === v.clave ? 'Parar' : 'Escuchar', () => {
+      if (galeria.audio) { galeria.audio.pause(); galeria.audio = null; }
+      if (galeria.sonando === v.clave) { galeria.sonando = null; pintar(); return; }
+      galeria.sonando = v.clave; galeria.audio = new Audio(v.muestra);
+      galeria.audio.onended = () => { galeria.sonando = null; pintar(); };
+      galeria.audio.play().catch(() => { galeria.sonando = null; avisarGuardado('No pude reproducir la muestra.'); pintar(); });
+      pintar();
+    }, 'chico');
+    const accion = v.instalada
+      ? (cfg.habla.voz === v.instalada ? h('span', { class: 'nota bien' }, 'En uso') : boton('Usar', () => { cfg.habla.voz = v.instalada; guardar(); pintar(); avisarGuardado(`Jarvis habla con ${v.nombre}.`); }, 'chico principal'))
+      : bajando !== undefined ? h('span', { class: 'nota gal-pct' }, `${bajando} %`)
+        : boton('Instalar', async () => {
+          galeria.bajando[v.clave] = 0; pintar();
+          try { const r = await pedir('voces:instalarGaleria', v.clave); voces = await pedir('modelos:estado'); await cargarGaleria(); avisarGuardado(r.falta ? `Instalada. ${r.falta}` : `Instalé ${v.nombre}. Tocá "Usar" o creá un personaje con ella.`); }
+          catch (e) { avisarGuardado(`No pude instalarla: ${e.message}`); }
+          delete galeria.bajando[v.clave]; pintar();
+        }, 'chico');
+    return h('div', { class: 'vp-voz', 'data-galeria': v.clave },
+      h('div', { class: 'vp-voz-datos' }, h('b', {}, v.nombre), h('span', { class: 'ayuda' }, [v.pais, `calidad ${({ x_low: 'muy baja', low: 'baja', medium: 'media', high: 'alta' })[v.calidad] || v.calidad}`, `${v.mb} MB`].filter(Boolean).join(' · '))),
+      h('div', { class: 'fila' }, escuchar, accion));
+  };
+  return [
+    h('h2', {}, 'Voces gratis para bajar'),
+    h('p', { class: 'ayuda' }, 'Del catálogo oficial de Piper (gratis, licencias abiertas). Escuchala y, si te gusta, instalala: queda en la lista de voces y la podés usar para un personaje con su propia personalidad.'),
+    campo('Idioma', h('select', { onchange: (e) => { galeria.idioma = e.target.value; pintar(); } }, idiomas.map(([k, n]) => h('option', { value: k, selected: k === galeria.idioma }, n)))),
+    lista.length ? h('div', { class: 'vp-lista' }, lista.map(fila)) : h('p', { class: 'ayuda' }, 'No hay voces de un solo hablante en este idioma.'),
+  ];
+}
+
 function vistaListaDeVoces() {
   const nueva = { nombre: '', espeak: 'es-419' };
   const crearBoton = boton('Crear', async () => {
@@ -441,6 +488,7 @@ function vistaListaDeVoces() {
   const propias = (voces.voces || []).filter((x) => String(x.id).startsWith('propia-'));
   const nombreLindo = (x) => String(x.nombre).replace(/ \(voz propia\)$/, '');
   return [
+    ...vistaGaleria(),
     h('h2', {}, 'Entrenar una voz nueva'),
     h('p', { class: 'ayuda' }, 'Cada voz tiene su nombre, sus grabaciones y su personalidad, y podés tener todas las que quieras. Juntás audios grabando leyendo un guion o subiendo audios (MP3, M4A, WAV, audios de WhatsApp) que te manden; Jarvis los corta en frases y arma el paquete, y el entrenamiento se hace gratis en la nube (Google Colab), sin instalar nada. Si ya tenés una voz Piper bajada (.onnx), instalala directo.'),
     h('div', { class: 'fila' }, texto(nueva, 'nombre', () => {}, { placeholder: 'Nombre (por ejemplo, el tuyo o el de quien grabe)' }), crearBoton),

@@ -1101,6 +1101,17 @@ manejar('voces:guardarGuion', async (id) => {
 celular.configurar({ encontrado: (nombre) => { try { notch.webContents.send('decir', { texto: `¡${nombre || 'El celular'} apareció!` }); } catch {} historial.anotar(`Encontraste ${nombre || 'el celular'}.`); } });
 manejar('telefono:buscar', (accion) => acciones.ejecutarPaso({ tipo: 'buscar_telefono', accion: accion === 'parar' ? 'parar' : 'empezar' }, { porVoz: false }));
 manejar('voces:armar', (id, opciones) => vocesprop.armar(id, opciones || {}));
+// Voces gratis para bajar (catálogo oficial de Piper).
+manejar('voces:galeria', () => require('./galeriavoces').listar());
+manejar('voces:instalarGaleria', async (clave) => {
+  let ultimo = -1;
+  const r = await require('./galeriavoces').instalar(clave, (hecho, total) => {
+    const pct = total ? Math.floor((hecho / total) * 100) : 0;
+    if (pct !== ultimo && ajustes && !ajustes.isDestroyed()) { ultimo = pct; ajustes.webContents.send('galeria-progreso', { clave, pct }); }
+  });
+  if (ajustes && !ajustes.isDestroyed()) ajustes.webContents.send('modelos', { modelos: modelos.estado(), voces: modelos.voces(), voz: oido.diagnostico() });
+  return r;
+});
 manejar('voces:nube', async (id) => {
   const r = vocesprop.paqueteNube(id);
   shell.showItemInFolder(path.join(r.carpeta, 'wavs.zip'));
