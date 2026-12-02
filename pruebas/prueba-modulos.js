@@ -3288,7 +3288,7 @@ prueba('prender la PC: usa la placa de cable de verdad, no una virtual (WSL, Hyp
 });
 
 prueba('estado de la PC: cada medida se lee en % o en GB, y un widget viejo muestra lo de siempre', async () => {
-  const { MEDIDAS, verDe, lineaSvg } = await import('../src/ui/medidas-pc.js');
+  const { MEDIDAS, verDe, lineaSvg, medidasDe } = await import('../src/ui/medidas-pc.js');
   const e = { cpu: { uso: 6 }, ram: { uso: 48, usadaMB: 15565, totalMB: 32768 }, gpu: { temp: 48, uso: 12, memUsada: 1229, memTotal: 8192 }, jarvis: { cpu: 2.1, memMB: 1850 } };
   assert.strictEqual(MEDIDAS.ram.texto(e, '%'), '48 %');
   assert.strictEqual(MEDIDAS.ram.texto(e, 'gb'), '15,2 GB');
@@ -3299,6 +3299,9 @@ prueba('estado de la PC: cada medida se lee en % o en GB, y un widget viejo mues
   assert.strictEqual(MEDIDAS.temp.hay({ gpu: { temp: null } }), false);
   assert.deepStrictEqual(verDe({ tipo: 'pc', alto: 2 }), { cpu: true, ram: true, temp: true, jarvis: true });
   assert.match(lineaSvg([1, 50, 100]), /<polyline/);
+  assert.deepStrictEqual(medidasDe({ ver: { cpu: true, ram: true, temp: true }, orden: ['ram', 'cpu'] }), ['ram', 'cpu', 'temp'], 'el orden elegido, y lo que falte al final');
+  assert.deepStrictEqual(medidasDe({ ver: { cpu: true, ram: true } }), ['cpu', 'ram']);
+  assert.strictEqual(MEDIDAS.temp.corto, 'Temp. GPU'); assert.strictEqual(MEDIDAS.gpu.corto, 'GPU');
 });
 
 prueba('voces gratis: se lista el catálogo de Piper (un hablante, sin las que ya vienen), se escucha y se instala', async () => {

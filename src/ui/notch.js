@@ -4,7 +4,7 @@ import { Voz } from './voz.js';
 import { usarNombre } from './nombre.js';
 import { sacarFoto, pcmAOgg } from './medios.js';
 import { Grabadora, recortarFinal } from './grabadora.js';
-import { MEDIDAS, ORDEN_MEDIDAS, verDe, tonoDe, lineaSvg } from './medidas-pc.js';
+import { MEDIDAS, ORDEN_MEDIDAS, medidasDe, tonoDe, lineaSvg } from './medidas-pc.js';
 import { normalizarLista, empaquetar } from './widgets.js';
 
 const jarvis = window.jarvis;
@@ -887,9 +887,8 @@ function datosDeTile(w, e) {
       if (!p) return { html: '<div class="tile-info"><small>Midiendo…</small></div>' };
       const u = w.unidad === 'gb' ? 'gb' : '%';
       const estilo = ['numeros', 'grafico'].includes(w.estilo) ? w.estilo : 'barras';
-      const ver = verDe(w);
       const cuantas = estilo === 'numeros' ? (w.alto === 2 ? 8 : 4) : (w.alto === 2 ? 4 : 2);
-      const ks = ORDEN_MEDIDAS.filter((k) => ver[k] && MEDIDAS[k].hay(p)).slice(0, cuantas);
+      const ks = medidasDe(w).filter((k) => MEDIDAS[k].hay(p)).slice(0, cuantas);
       if (!ks.length) return { html: '<div class="tile-info"><small>Elegí qué mostrar en Ajustes → Panel</small></div>' };
       const hist = datosWidgets.pcHist || {};
       const fila = (k) => {
@@ -939,6 +938,7 @@ function pintarWidgets(e) {
     else el.toggleAttribute('data-fuera', !w);
     if (w) { el.style.setProperty('--orden', puesto(w)); el.style.setProperty('--tam', w.tam); el.style.setProperty('--alto', w.alto || 1); el.dataset.tam = w.tam; ubicar(el, w); }
     else { delete el.dataset.fila; if (tipo === 'texto') { el.style.setProperty('--orden', -1); el.style.setProperty('--tam', 4); } }
+    if (w && w.color) el.style.setProperty('--wc', w.color); else el.style.removeProperty('--wc');
   }
   $('w-rutinas').toggleAttribute('data-vacio', !rutinasTodas.some((r) => r.rapida));
   // Los sueltos: se crean los que faltan, se actualizan y se quitan los que ya no están.

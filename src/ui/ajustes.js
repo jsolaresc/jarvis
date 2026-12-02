@@ -3,7 +3,7 @@ import { icono, ICONOS_RUTINA } from './iconos.js';
 import { LISTA_DE_SONIDOS, tocar } from './sonidos.js';
 import { Grabadora } from './grabadora.js';
 import { usarNombre } from './nombre.js';
-import { MEDIDAS, ORDEN_MEDIDAS, verDe } from './medidas-pc.js';
+import { MEDIDAS, ORDEN_MEDIDAS, verDe, medidasDe } from './medidas-pc.js';
 import { TIPOS, COLUMNAS, NOMBRE_DE_TAM, NOMBRE_DE_ALTO, COLORES_WIDGET, GRUPOS_DE_WIDGETS, DE_CLIPS, nuevoIdDeWidget, normalizarWidget, tamPorDefecto, empaquetar } from './widgets.js';
 
 const jarvis = window.jarvis;
@@ -2015,8 +2015,16 @@ function barraDelWidget(m) {
   if (w.tipo === 'pc') {
     if (!w.ver) w.ver = { ...verDe(w) };
     const entran = w.estilo === 'numeros' ? (w.alto === 2 ? 8 : 4) : (w.alto === 2 ? 4 : 2);
-    campos.push(campo('Qué muestra', fichas(w.ver, ORDEN_MEDIDAS.map((k) => [k, MEDIDAS[k].nombre, false]), () => { guardar(); pintar(); }),
+    campos.push(campo('Qué muestra', fichas(w.ver, ORDEN_MEDIDAS.map((k) => [k, MEDIDAS[k].nombre, false]), () => { w.orden = medidasDe(w); guardar(); pintar(); }),
       `Entran ${entran} a la vez con este estilo y este alto. La placa de video solo con NVIDIA.`));
+    // El orden dentro del widget: cada medida elegida se puede correr antes o después.
+    const elegidas = medidasDe(w);
+    const mover = (i, d) => { const o = [...elegidas]; const j = i + d; if (j < 0 || j >= o.length) return; [o[i], o[j]] = [o[j], o[i]]; w.orden = o; guardar(); pintar(); };
+    if (elegidas.length > 1) campos.push(campo('Orden', h('div', { class: 'orden-medidas' }, elegidas.map((k, i) => h('span', { class: 'orden-item' },
+      h('button', { type: 'button', class: 'icono-chico', disabled: i === 0, 'aria-label': `Poner ${MEDIDAS[k].nombre} antes`, onclick: () => mover(i, -1) }, '←'),
+      h('span', {}, `${i + 1}. ${MEDIDAS[k].corto}`),
+      h('button', { type: 'button', class: 'icono-chico', disabled: i === elegidas.length - 1, 'aria-label': `Poner ${MEDIDAS[k].nombre} después`, onclick: () => mover(i, 1) }, '→')))),
+      'Así aparecen en el widget, de izquierda a derecha (o de arriba abajo).'));
     campos.push(campo('Cómo', segmentado(w, 'estilo', [['barras', 'Barras'], ['grafico', 'Gráficos'], ['numeros', 'Solo números']], () => { guardar(); pintar(); }, { porDefecto: 'barras' })));
     campos.push(campo('Memoria en', segmentado(w, 'unidad', [['%', 'Porcentaje'], ['gb', 'GB']], () => { guardar(); pintar(); }, { porDefecto: '%' }), 'Para la memoria, la de la placa y lo que ocupa Jarvis.'));
   }

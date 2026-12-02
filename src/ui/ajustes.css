@@ -1099,3 +1099,9 @@ body.editor-abierto #contenido > h1 { display: none; }
 .acceso-ahora > div { flex: 1; }
 .aa-punto { flex: none; width: 9px; height: 9px; margin-top: 5px; border-radius: 50%; background: var(--peligro); animation: late 1.2s ease-in-out infinite; }
 @keyframes late { 50% { opacity: .35; } }
+
+.orden-medidas { display: flex; flex-wrap: wrap; gap: 6px; }
+.orden-item { display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px; border: 1px solid var(--linea); border-radius: 999px; font-size: 13px; }
+.orden-item > span { padding: 0 4px; }
+.icono-chico { width: 24px; height: 24px; border-radius: 50%; border: 0; background: var(--tarjeta-encima, rgba(255,255,255,.1)); color: inherit; cursor: pointer; }
+.icono-chico:disabled { opacity: .3; cursor: default; }

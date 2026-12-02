@@ -332,6 +332,10 @@ body.arriba #burbuja { order: -1; transform: translateY(6px); }
 .contenido { grid-auto-rows: minmax(48px, auto); }
 .w { grid-row: span var(--alto, 1); }
 .w[data-alto="2"] { min-height: 112px; }
+/* Color de un widget: tiñe su tarjeta (sirve para todos los tipos, también música, novedades, rutinas, clips y modos). */
+.w[style*="--wc"] { --tarjeta: color-mix(in srgb, var(--wc) 15%, rgba(255, 255, 255, 0.04)); --tarjeta-encima: color-mix(in srgb, var(--wc) 28%, rgba(255, 255, 255, 0.06)); --c: var(--wc); }
+:root.claro .w[style*="--wc"] { --tarjeta: color-mix(in srgb, var(--wc) 18%, rgba(0, 0, 0, 0.03)); --tarjeta-encima: color-mix(in srgb, var(--wc) 30%, rgba(0, 0, 0, 0.05)); }
+.w[style*="--wc"] svg { color: var(--wc); }
 .w[style*="--wc"] .tile-b svg, .w[style*="--wc"] .tile-info svg, .w[style*="--wc"] .tile-agenda svg, .w[style*="--wc"] .tile-volumen svg, .w[style*="--wc"] .tile-lista svg { color: var(--wc); }
 .w[style*="--wc"] .tile-b, .w[style*="--wc"] .tile-info, .w[style*="--wc"] .tile-agenda, .w[style*="--wc"] .tile-volumen, .w[style*="--wc"] .tile-lista { background: color-mix(in srgb, var(--wc) 12%, var(--tarjeta)); }
 .w[data-alto="2"] .tile-b { flex-direction: column; justify-content: center; gap: 8px; text-align: center; }

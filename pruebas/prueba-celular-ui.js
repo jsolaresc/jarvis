@@ -101,6 +101,13 @@ async function hasta(fn, ms = 20000, que = '') {
         await esperar(5500);
         await notch.locator('.tile-pc').screenshot({ path: path.join(SALIDA, `0-widget-pc-${estilo}.png`) });
       }
+      // Orden a elección (RAM antes que CPU) y color propio del widget.
+      { const c = conPc('numeros'); const m = c.modos.find((x) => x.id === c.modo) || c.modos[0]; Object.assign(m.panel.widgets[0], { orden: ['ram', 'cpu'], color: '#ff6b6b' });
+        await notch.evaluate((cc) => window.jarvis.pedir('cfg:guardar', cc), c); }
+      await hasta(async () => /^RAM/.test((await notch.locator('.tile-pc .pc-num small').first().textContent().catch(() => '')) || ''), 8000, 'RAM primero');
+      const fondo = await notch.locator('.tile-pc').evaluate((el) => getComputedStyle(el).backgroundColor);
+      assert.ok(/255|rgb\(\s*3[0-9]|color\(srgb/.test(fondo) && !/rgba\(255, 255, 255, 0\.07\)/.test(fondo), `el color tiñe el widget (${fondo})`);
+      await notch.locator('.tile-pc').screenshot({ path: path.join(SALIDA, '0-widget-pc-orden-color.png') });
       await notch.evaluate((c) => window.jarvis.pedir('cfg:guardar', c), cfg0);
       await notch.evaluate(() => { document.getElementById('notch').classList.remove('abierto'); });
     }
