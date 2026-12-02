@@ -961,6 +961,18 @@ async function hasta(fn, ms = 20000, que = '') {
     await hasta(async () => /máx\./.test(await ajustes.locator('.tarjeta-pc .tp-pie').first().textContent().catch(() => '')), 6000, 'el gráfico dice su máximo');
     await ajustes.screenshot({ path: path.join(SALIDA, '22b-pc-estado-gb.png'), fullPage: true });
     await ajustes.click('[aria-label="Mostrar la memoria en"] button:has-text("Porcentaje")');
+    // Voz: cada voz con su personalidad adentro de su tarjeta (y Claude es "mujer").
+    await ajustes.click('#menu button[data-grupo="jarvis"]');
+    await ajustes.click('.pestanas button:has-text("Voz")').catch(() => ajustes.click('button:has-text("Voz")'));
+    await hasta(() => ajustes.locator('.tv-voz').count(), 8000, 'tarjetas de voces');
+    assert.ok(await ajustes.locator('.tv-voz:has-text("Claude") .tv-nombre').first().isVisible());
+    assert.strictEqual(await ajustes.locator('text=Voces gratis para bajar').count(), 0, 'sin la galería');
+    await ajustes.locator('.tv-voz:has-text("Daniela") summary').first().click();
+    await ajustes.locator('.tv-voz:has-text("Daniela") textarea').fill('Hablá como paraguaya y decime Señor Joaquín.');
+    await esperar(700);
+    const cfgV = (await notch.evaluate(() => window.jarvis.pedir('cfg:leer'))).dato;
+    assert.match(cfgV.habla.personalidades.daniela || '', /Señor Joaquín/, 'la personalidad queda guardada en Daniela');
+    await ajustes.screenshot({ path: path.join(SALIDA, '23-pc-voces.png'), fullPage: true });
     // Rutinas: que se haga sola a una hora, de lunes a viernes.
     await ajustes.click('#menu [data-accion="volver"]');
     await ajustes.click('#menu button[data-grupo="rutinas"]');

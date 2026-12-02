@@ -19,7 +19,7 @@ const CATALOGO = {
     carpeta: 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8', necesita: ['encoder.int8.onnx', 'decoder.int8.onnx', 'joiner.int8.onnx', 'tokens.txt'],
   },
   'voz-claude': {
-    nombre: 'Claude (hombre, neutro)', mb: 64, url: `${ORIGEN}/tts-models/vits-piper-es_MX-claude-high.tar.bz2`,
+    nombre: 'Claude (mujer, neutra)', mb: 64, url: `${ORIGEN}/tts-models/vits-piper-es_MX-claude-high.tar.bz2`,
     carpeta: 'vits-piper-es_MX-claude-high', onnx: 'es_MX-claude-high.onnx', necesita: ['es_MX-claude-high.onnx', 'tokens.txt', 'espeak-ng-data'],
   },
   'voz-daniela': {

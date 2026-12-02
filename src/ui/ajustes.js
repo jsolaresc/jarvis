@@ -398,59 +398,34 @@ function editorPersonaje(p, opcionesBase) {
       guardar(); pintar();
     }, 'chico peligro')));
 }
+// "Tus voces": cada voz (las que vienen, las entrenadas y los personajes) con su personalidad adentro de su tarjeta.
+const persAbiertas = new Set();
+function tusVoces(opcionesBase, nombreBase) {
+  cfg.habla.personalidades = cfg.habla.personalidades || {};
+  const resumen = (t) => { const x = String(t || '').replace(/\s+/g, ' ').trim(); return x ? (x.length > 70 ? `${x.slice(0, 69)}…` : x) : 'Sin personalidad: habla como Jarvis de siempre.'; };
+  const tarjeta = (id, nombre, detalle, contenido, textoPers) => h('div', { class: 'tv-voz' },
+    h('div', { class: 'tv-cabeza' },
+      h('div', { class: 'tv-nombre' }, h('b', {}, nombre), detalle ? h('span', { class: 'ayuda' }, detalle) : null),
+      cfg.habla.voz === id ? h('span', { class: 'nota bien' }, 'En uso') : boton('Usar', () => { cfg.habla.voz = id; guardar(); pintar(); }, 'chico')),
+    h('details', { class: 'tv-pers', open: persAbiertas.has(id), ontoggle: (e) => { if (e.target.open) persAbiertas.add(id); else persAbiertas.delete(id); } },
+      h('summary', {}, h('span', {}, 'Personalidad'), h('span', { class: 'ayuda' }, resumen(textoPers))), contenido()));
+  const personajes = cfg.habla.perfiles || [];
+  return [
+    h('h2', {}, 'Tus voces'),
+    h('p', { class: 'ayuda' }, 'Cada voz tiene su propia personalidad (modismos, cómo te trata, palabras en otro idioma): se usa cuando Jarvis habla con esa voz y queda guardada en ella, aunque cambies a otra. La tonada la da el audio de la voz; la personalidad, lo que dice.'),
+    h('div', { class: 'tv-lista' },
+      ...opcionesBase.map((o) => tarjeta(o.valor, nombreBase(o.valor), String(o.valor).startsWith('propia-') ? 'Entrenada por vos' : '', () => editorPersonalidad(o.valor), cfg.habla.personalidades[o.valor])),
+      ...personajes.map((p) => tarjeta(`perfil-${p.id}`, p.nombre, `Personaje · suena con ${nombreBase(p.base || 'claude')}`, () => editorPersonaje(p, opcionesBase), p.personalidad))),
+    h('div', { class: 'fila' }, boton('Crear un personaje', nuevoPersonaje, 'chico'), h('span', { class: 'ayuda' }, 'Otra personalidad sobre una voz que ya tenés (por ejemplo, Claude hablando como paraguaya).')),
+  ];
+}
 function nuevoPersonaje() {
   cfg.habla.perfiles = cfg.habla.perfiles || [];
   const id = Date.now().toString(36);
   cfg.habla.perfiles.push({ id, nombre: 'Nuevo personaje', base: vozBaseUI(), personalidad: '' });
   cfg.habla.voz = `perfil-${id}`;
+  persAbiertas.add(`perfil-${id}`);
   guardar(); pintar();
-}
-
-// ---------- Voces gratis para bajar: elegir, escuchar e instalar, sin entrenar nada ----------
-const galeria = { lista: null, error: '', idioma: 'es', bajando: {}, sonando: null };
-async function cargarGaleria() {
-  try { galeria.lista = await pedir('voces:galeria'); galeria.error = ''; } catch (e) { galeria.error = e.message; }
-  if (seccion === 'voz') pintar();
-}
-jarvis.escuchar('galeria-progreso', ({ clave, pct }) => {
-  galeria.bajando[clave] = pct;
-  const barra = document.querySelector(`[data-galeria="${clave}"] .gal-pct`);
-  if (barra) barra.textContent = `${pct} %`;
-});
-function vistaGaleria() {
-  if (!galeria.lista && !galeria.error) { cargarGaleria(); return [h('h2', {}, 'Voces gratis para bajar'), h('p', { class: 'bajada cargando' }, 'Buscando voces…')]; }
-  if (galeria.error) return [h('h2', {}, 'Voces gratis para bajar'), h('p', { class: 'nota mal' }, galeria.error), boton('Probar de nuevo', () => { galeria.error = ''; cargarGaleria(); pintar(); }, 'chico')];
-  const idiomas = [...new Map(galeria.lista.map((v) => [v.idioma, v.idiomaNombre])).entries()];
-  const lista = galeria.lista.filter((v) => v.idioma === galeria.idioma);
-  const fila = (v) => {
-    const bajando = galeria.bajando[v.clave];
-    const escuchar = boton(galeria.sonando === v.clave ? 'Parar' : 'Escuchar', () => {
-      if (galeria.audio) { galeria.audio.pause(); galeria.audio = null; }
-      if (galeria.sonando === v.clave) { galeria.sonando = null; pintar(); return; }
-      galeria.sonando = v.clave; galeria.audio = new Audio(v.muestra);
-      galeria.audio.onended = () => { galeria.sonando = null; pintar(); };
-      galeria.audio.play().catch(() => { galeria.sonando = null; avisarGuardado('No pude reproducir la muestra.'); pintar(); });
-      pintar();
-    }, 'chico');
-    const accion = v.instalada
-      ? (cfg.habla.voz === v.instalada ? h('span', { class: 'nota bien' }, 'En uso') : boton('Usar', () => { cfg.habla.voz = v.instalada; guardar(); pintar(); avisarGuardado(`Jarvis habla con ${v.nombre}.`); }, 'chico principal'))
-      : bajando !== undefined ? h('span', { class: 'nota gal-pct' }, `${bajando} %`)
-        : boton('Instalar', async () => {
-          galeria.bajando[v.clave] = 0; pintar();
-          try { const r = await pedir('voces:instalarGaleria', v.clave); voces = await pedir('modelos:estado'); await cargarGaleria(); avisarGuardado(r.falta ? `Instalada. ${r.falta}` : `Instalé ${v.nombre}. Tocá "Usar" o creá un personaje con ella.`); }
-          catch (e) { avisarGuardado(`No pude instalarla: ${e.message}`); }
-          delete galeria.bajando[v.clave]; pintar();
-        }, 'chico');
-    return h('div', { class: 'vp-voz', 'data-galeria': v.clave },
-      h('div', { class: 'vp-voz-datos' }, h('b', {}, v.nombre), h('span', { class: 'ayuda' }, [v.pais, `calidad ${({ x_low: 'muy baja', low: 'baja', medium: 'media', high: 'alta' })[v.calidad] || v.calidad}`, `${v.mb} MB`].filter(Boolean).join(' · '))),
-      h('div', { class: 'fila' }, escuchar, accion));
-  };
-  return [
-    h('h2', {}, 'Voces gratis para bajar'),
-    h('p', { class: 'ayuda' }, 'Del catálogo oficial de Piper (gratis, licencias abiertas). Escuchala y, si te gusta, instalala: queda en la lista de voces y la podés usar para un personaje con su propia personalidad.'),
-    campo('Idioma', h('select', { onchange: (e) => { galeria.idioma = e.target.value; pintar(); } }, idiomas.map(([k, n]) => h('option', { value: k, selected: k === galeria.idioma }, n)))),
-    lista.length ? h('div', { class: 'vp-lista' }, lista.map(fila)) : h('p', { class: 'ayuda' }, 'No hay voces de un solo hablante en este idioma.'),
-  ];
 }
 
 function vistaListaDeVoces() {
@@ -488,7 +463,6 @@ function vistaListaDeVoces() {
   const propias = (voces.voces || []).filter((x) => String(x.id).startsWith('propia-'));
   const nombreLindo = (x) => String(x.nombre).replace(/ \(voz propia\)$/, '');
   return [
-    ...vistaGaleria(),
     h('h2', {}, 'Entrenar una voz nueva'),
     h('p', { class: 'ayuda' }, 'Cada voz tiene su nombre, sus grabaciones y su personalidad, y podés tener todas las que quieras. Juntás audios grabando leyendo un guion o subiendo audios (MP3, M4A, WAV, audios de WhatsApp) que te manden; Jarvis los corta en frases y arma el paquete, y el entrenamiento se hace gratis en la nube (Google Colab), sin instalar nada. Si ya tenés una voz Piper bajada (.onnx), instalala directo.'),
     h('div', { class: 'fila' }, texto(nueva, 'nombre', () => {}, { placeholder: 'Nombre (por ejemplo, el tuyo o el de quien grabe)' }), crearBoton),
@@ -2162,16 +2136,15 @@ const secciones = {
         pintar();
       } },
         personajes.length ? h('optgroup', { label: 'Tus personajes' }, personajes.map((p) => h('option', { value: `perfil-${p.id}`, selected: `perfil-${p.id}` === vozElegida }, `${p.nombre} (con ${nombreBase(p.base || 'claude')})`))) : null,
-        h('optgroup', { label: 'Voces' }, opcionesDeVoz.map((o) => h('option', { value: o.valor, selected: o.valor === vozElegida }, o.nombre)))), botonProbar, boton('Crear un personaje', nuevoPersonaje, 'chico')],
+        h('optgroup', { label: 'Voces' }, opcionesDeVoz.map((o) => h('option', { value: o.valor, selected: o.valor === vozElegida }, o.nombre)))), botonProbar],
         'Las voces con nombre son neuronales y corren en esta PC. Dora y Alex (Kokoro) suenan más naturales, pero pesan 365 MB, tienen acento neutro (no argentino) y tardan un poco más en arrancar a hablar. Probalas y quedate con la que más te guste.'),
       vozBaseUI(vozElegida) !== 'windows' ? campo('Estado de la voz', estadoDeModelo(`voz-${vozBaseUI(vozElegida)}`)) : null,
-      perfilUI(vozElegida) ? [h('h2', {}, `Personaje: ${perfilUI(vozElegida).nombre}`), editorPersonaje(perfilUI(vozElegida), opcionesBase)]
-        : campo(`Personalidad de ${nombreBase(vozElegida)}`, editorPersonalidad(vozElegida), 'Para tener varias personalidades (por ejemplo, un paraguayo y un porteño) usá "Crear un personaje": cada uno guarda la suya.'),
       campo('Velocidad', deslizador(cfg.habla, 'velocidad', { min: 0.8, max: 1.4, step: 0.05, formato: (v) => `${Number(v).toFixed(2).replace('.', ',')}×`, porDefecto: 1 }, guardar)),
       campo('Volumen de Jarvis', deslizador(cfg, 'volumen', { min: 0.1, max: 1.5, step: 0.05, formato: (v) => `${Math.round(v * 100)} %`, porDefecto: 1 }, guardar),
         'Qué tan fuerte se escucha Jarvis en relación al resto de la PC.'),
       campo('Volumen de Windows', boton('Abrir el mezclador de volumen', () => pedir('windows:mezclador'), 'chico'),
         'Para subir o bajar Jarvis por separado del resto de los programas.'),
+      ...tusVoces(opcionesBase, nombreBase),
     ];
     const basico = [
       h('h1', {}, 'Básico'),

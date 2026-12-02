@@ -3304,37 +3304,6 @@ prueba('estado de la PC: cada medida se lee en % o en GB, y un widget viejo mues
   assert.strictEqual(MEDIDAS.temp.corto, 'Temp. GPU'); assert.strictEqual(MEDIDAS.gpu.corto, 'GPU');
 });
 
-prueba('voces gratis: se lista el catálogo de Piper (un hablante, sin las que ya vienen), se escucha y se instala', async () => {
-  const http = require('http');
-  const archivo = (key, region, name, q, mb = 1) => ({ [`es/${key.split('-')[0]}/${name}/${q}/${key}.onnx`]: { size_bytes: mb * 1048576 }, [`es/${key.split('-')[0]}/${name}/${q}/${key}.onnx.json`]: { size_bytes: 10 } });
-  const catalogo = {
-    'es_MX-ald-medium': { key: 'es_MX-ald-medium', name: 'ald', quality: 'medium', num_speakers: 1, language: { family: 'es', region: 'MX', name_native: 'Español' }, files: archivo('es_MX-ald-medium', 'MX', 'ald', 'medium', 60) },
-    'es_ES-sharvard-medium': { key: 'es_ES-sharvard-medium', name: 'sharvard', quality: 'medium', num_speakers: 2, language: { family: 'es', region: 'ES' }, files: archivo('es_ES-sharvard-medium', 'ES', 'sharvard', 'medium') },
-    'es_AR-daniela-high': { key: 'es_AR-daniela-high', name: 'daniela', quality: 'high', num_speakers: 1, language: { family: 'es', region: 'AR' }, files: archivo('es_AR-daniela-high', 'AR', 'daniela', 'high') },
-  };
-  const config = { audio: { sample_rate: 22050 }, espeak: { voice: 'es-419' }, num_speakers: 1, phoneme_id_map: { _: [0], a: [1] } };
-  const s = http.createServer((q, r) => {
-    if (q.url === '/voices.json') { r.end(JSON.stringify(catalogo)); return; }
-    if (q.url.endsWith('.onnx.json')) { r.end(JSON.stringify(config)); return; }
-    if (q.url.endsWith('.onnx')) { r.end(Buffer.alloc(2048, 1)); return; }
-    r.statusCode = 404; r.end();
-  });
-  await new Promise((ok) => s.listen(47971, '127.0.0.1', ok));
-  process.env.JARVIS_GALERIA_URL = 'http://127.0.0.1:47971/';
-  try {
-    delete require.cache[require.resolve('../src/main/galeriavoces')];
-    const g = require('../src/main/galeriavoces');
-    const lista = await g.listar();
-    assert.deepStrictEqual(lista.map((v) => v.clave), ['es_MX-ald-medium'], 'sin las de varios hablantes ni las que ya vienen');
-    assert.strictEqual(lista[0].pais, 'México'); assert.strictEqual(lista[0].mb, 60);
-    assert.match(lista[0].muestra, /es_MX\/ald\/medium\/samples\/speaker_0\.mp3$/);
-    const r = await g.instalar('es_MX-ald-medium');
-    assert.match(r.nombre, /Ald \(México\)/);
-    const otra = await g.listar();
-    assert.strictEqual(otra[0].instalada, r.voz, 'queda marcada como instalada');
-  } finally { delete process.env.JARVIS_GALERIA_URL; s.close(); }
-});
-
 prueba('encontrar el teléfono: la frase, el evento al celular y qué pasa si no está conectado', async () => {
   const comandos = require('../src/main/comandos');
   for (const f of ['¿Dónde está mi celular?', 'hacé sonar mi teléfono', '¿dónde dejé el celu?', '¿Y mi celular?', 'no encuentro el teléfono']) assert.deepStrictEqual(comandos.resolver(f).pasos, [{ tipo: 'buscar_telefono', accion: 'empezar' }], f);
