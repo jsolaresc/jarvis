@@ -332,6 +332,16 @@ function crearNotch() {
   notch.setIgnoreMouseEvents(true); // lo transparente deja pasar los clicks (sin "forward": ver raton() abajo)
   protegerDeCapturas();
   notch.loadURL(`${urlBase}/notch.html`);
+  // Si el dibujo del notch se cae (o se cuelga), se vuelve a cargar solo y queda anotado.
+  let caidas = 0;
+  notch.webContents.on('render-process-gone', (_e, d) => {
+    historial.anotar(`El notch se cerró solo (${d.reason}); lo vuelvo a abrir.`, { error: true });
+    if (caidas++ < 5 && notch && !notch.isDestroyed()) setTimeout(() => { try { notch.reload(); } catch {} }, 800);
+  });
+  notch.on('unresponsive', () => {
+    historial.anotar('El notch dejó de responder; lo vuelvo a cargar.', { error: true });
+    setTimeout(() => { try { if (notch && !notch.isDestroyed()) notch.webContents.forcefullyCrashRenderer(); } catch {} }, 5000);
+  });
   notch.webContents.on('did-finish-load', () => {
     ubicarNotch();
     notch.webContents.send('config', configPublica());
@@ -1835,6 +1845,19 @@ app.whenReady().then(async () => {
     setTimeout(() => { if (notch && !cerebro.puedeEscuchar() && !resumenDescarga().bajando) notch.webContents.send('decir', { texto: 'Para escucharte tengo que bajar mis modelos de voz (una sola vez). Pasá el mouse por acá arriba y tocá "Bajar".', voz: false }); }, 4000);
   }
   screen.on('display-metrics-changed', () => ubicarNotch());
+  // Vigía del notch: otra ventana "siempre visible" (un juego, un overlay, reiniciar el Explorador) puede taparlo o
+  // dejarlo fuera de pantalla. Cada 5 s se asegura de que se vea arriba de todo, salvo en un modo que lo esconde.
+  const vigiaNotch = setInterval(() => {
+    if (!notch || notch.isDestroyed() || escondido()) return;
+    try {
+      if (!notch.isVisible()) { historial.anotar('El notch no se veía: lo vuelvo a mostrar.'); notch.showInactive(); }
+      const b = notch.getBounds();
+      if (!screen.getAllDisplays().some((d) => b.x + b.width > d.bounds.x && b.x < d.bounds.x + d.bounds.width && b.y + b.height > d.bounds.y && b.y < d.bounds.y + d.bounds.height)) ubicarNotch();
+      notch.setAlwaysOnTop(true, 'screen-saver');
+      notch.moveTop();
+    } catch {}
+  }, 5000);
+  if (vigiaNotch.unref) vigiaNotch.unref();
   screen.on('display-removed', () => ubicarNotch());
 
   if (PRUEBA) require(process.env.JARVIS_PRUEBA_GUION || '../../pruebas/captura').correr({ notch: () => notch, abrirAjustes, ajustes: () => ajustes, fase, carpeta: PRUEBA });

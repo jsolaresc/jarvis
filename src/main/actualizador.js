@@ -5,7 +5,7 @@
 const { app } = require('electron');
 const edicion = require('./edicion');
 
-const CADA = 6 * 60 * 60 * 1000; // cada 6 horas
+const CADA = 2 * 60 * 60 * 1000; // cada 2 horas
 let actualizador = null;
 let ganchos = { avisar: () => {}, alCambiar: () => {} };
 let e = { fase: 'quieto', actual: '', nueva: '', nuevaFecha: '', progreso: 0, error: '', posible: false, motivo: '', revisado: 0 };
@@ -30,8 +30,12 @@ function iniciar(g = {}) {
   actualizador.allowPrerelease = false;
   actualizador.logger = null;
   actualizador.on('checking-for-update', () => cambiar({ fase: 'buscando', error: '' }));
-  actualizador.on('update-not-available', () => cambiar({ fase: 'al-dia', nueva: '', nuevaFecha: '', revisado: Date.now() }));
-  actualizador.on('update-available', (i) => cambiar({ fase: 'bajando', nueva: (i && i.version) || '', nuevaFecha: (i && i.releaseDate) || '', progreso: 0, revisado: Date.now() }));
+  actualizador.on('update-not-available', () => { if (e.fase !== 'lista') cambiar({ fase: 'al-dia', nueva: '', nuevaFecha: '', revisado: Date.now() }); else cambiar({ revisado: Date.now() }); });
+  actualizador.on('update-available', (i) => {
+    // Ya bajada esa misma versión: sigue "lista" (no vuelve a "bajando" por revisar de nuevo).
+    if (e.fase === 'lista' && i && i.version === e.nueva) { cambiar({ revisado: Date.now() }); return; }
+    cambiar({ fase: 'bajando', nueva: (i && i.version) || '', nuevaFecha: (i && i.releaseDate) || '', progreso: 0, revisado: Date.now() });
+  });
   actualizador.on('download-progress', (p) => cambiar({ fase: 'bajando', progreso: Math.round((p && p.percent) || 0) }));
   actualizador.on('update-downloaded', (i) => {
     cambiar({ fase: 'lista', nueva: (i && i.version) || e.nueva, nuevaFecha: (i && i.releaseDate) || e.nuevaFecha, progreso: 100 });
@@ -53,8 +57,10 @@ function explicar(err) {
 
 async function buscar() {
   if (!actualizador) return estado();
-  if (e.fase === 'bajando' || e.fase === 'lista') return estado();
-  try { await actualizador.checkForUpdates(); } catch (err) { cambiar({ fase: 'error', error: explicar(err) }); }
+  // Con una ya bajada también se revisa: si salió otra más nueva mientras tanto, se baja esa (no hay que pasar por la intermedia).
+  if (e.fase === 'bajando') return estado();
+  const lista = e.fase === 'lista';
+  try { await actualizador.checkForUpdates(); } catch (err) { if (!lista) cambiar({ fase: 'error', error: explicar(err) }); }
   return estado();
 }
 
