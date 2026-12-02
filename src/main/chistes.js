@@ -79,7 +79,8 @@ async function contar(preguntar, { fuerte = null } = {}) {
   return texto;
 }
 
-// Un efecto para después del chiste: el clásico "ba dum tss" casi siempre, a veces otro.
-function efecto() { const r = Math.random(); return r < 0.55 ? 'redoble' : r < 0.7 ? 'risas' : r < 0.82 ? 'grillos' : r < 0.92 ? 'trombon' : 'aplausos'; }
+// Después de un chiste, la mitad de las veces suena un efecto, cualquiera de todos.
+const EFECTOS = ['redoble', 'risas', 'grillos', 'trombon', 'aplausos', 'tada'];
+function efecto(azar = Math.random) { return azar() < 0.5 ? EFECTOS[Math.floor(azar() * EFECTOS.length)] : ''; }
 
 module.exports = { modo, activo, anotar, contar, efecto };

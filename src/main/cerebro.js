@@ -483,7 +483,7 @@ async function decidir(dicho, s) {
   if (directo && (directo.pasos || []).some((p) => p.tipo === 'chiste')) { s.ultimoChiste = Date.now(); r.efecto = require('./chistes').efecto(); }
   if (r.pendiente) s.pendiente = r.pendiente;
   s.historial.push({ role: 'user', content: dicho }, { role: 'assistant', content: r.texto || 'Listo.' });
-  return { texto: r.texto, terminar: !!(r.terminar || s.terminar), ...(r.efecto ? { efecto: r.efecto } : {}) };
+  return { texto: r.texto, terminar: !!(r.terminar || s.terminar), ...(r.efecto !== undefined ? { efecto: r.efecto } : {}) };
 }
 
 // ---------- La conversación ----------
@@ -578,7 +578,7 @@ class Sesion {
     // Efectos de sonido: después de un chiste siempre; con lo demás, cada tanto (un "tadá" si salió, un trombón triste si no).
     if (habla() && !this.callada && ((leerConfig().apariencia || {}).efectos !== false)) {
       const fallo = /^(No pude|Algo falló|No encontré|No lo puedo)/.test(r.texto || '');
-      const cual = r.efecto || (Math.random() < 1 / 14 ? (fallo ? 'trombon' : exito ? 'tada' : '') : '');
+      const cual = r.efecto !== undefined ? r.efecto : (Math.random() < 1 / 14 ? (fallo ? 'trombon' : exito ? 'tada' : '') : '');
       if (cual) puente.efecto(cual);
     }
     this.ocupada = false;

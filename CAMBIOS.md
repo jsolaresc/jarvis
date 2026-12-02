@@ -2,6 +2,27 @@
 
 Cada Release de GitHub toma de acá la sección de su versión. Al subir de versión, sumar la sección nueva arriba de todo.
 
+## 1.1.20
+
+**Actualizaciones**
+- Si sale una versión nueva mientras otra ya está bajada, Jarvis la encuentra igual: no hace falta instalar las intermedias. En Ajustes hay un botón "Buscar otra más nueva".
+
+**Notch**
+- **El notch ya no desaparece**: si se cuelga o queda tapado, se recupera solo en segundos.
+- Si Jarvis escucha algo que no es un pedido (por ejemplo, una charla de fondo), se apaga sin mostrar nada raro en pantalla.
+
+**Widgets**
+- **El color elegido se aplica a todos los widgets.**
+- Estado de la PC: medidas con nombres parejos (CPU, RAM, GPU, VRAM, Temp. GPU) y **orden a elección** dentro del widget.
+
+**Voces**
+- **Cada voz tiene su propia personalidad**, dentro de su tarjeta en "Tus voces".
+- "Claude (mujer, neutra)" es la voz predeterminada.
+- Se sacó la galería de voces para bajar.
+
+**Sonidos**
+- Efectos de sonido de vez en cuando (se pueden apagar en Ajustes → Apariencia). También podés usar los tuyos: poné archivos de audio en la carpeta de efectos.
+
 ## 1.1.19
 
 **Voces**

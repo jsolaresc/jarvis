@@ -150,13 +150,40 @@ async function consultar(p, modelo, mensajes, herramientas, conImagen) {
   throw Object.assign(new Error(`falló (${r.estado})`), { enfriar: 30 });
 }
 
-function normalizarRespuesta(mensaje) {
-  const texto = String(mensaje.content || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
-  const llamadas = (mensaje.tool_calls || []).filter((l) => l && l.function && l.function.name).map((l, i) => {
+// Algunos modelos gratuitos, en vez de llamar a una herramienta, la escriben como texto:
+//   { "accion": "terminar_conversacion", "motivo": "sin_pedido" }   <function=abrir>{"nombre":"x"}</function>   abrir({"nombre":"x"})
+// Si lo que escribió es eso (y la herramienta existe), se toma como la llamada y no se muestra ni se dice.
+function llamadasEnTexto(texto, nombres) {
+  if (!texto || !nombres || !nombres.size) return null;
+  const encontradas = [];
+  let resto = texto;
+  const sumar = (nombre, args, crudo) => {
+    if (!nombres.has(nombre)) return;
+    encontradas.push({ id: `texto_${encontradas.length}`, nombre, args: args && typeof args === 'object' && !Array.isArray(args) ? args : {} });
+    resto = resto.replace(crudo, ' ');
+  };
+  const json = (t) => { try { return JSON.parse(t); } catch { try { return JSON.parse(t.replace(/'/g, '"')); } catch { return null; } } };
+  for (const m of texto.matchAll(/<function=([a-z_]+)>?\s*(\{[\s\S]*?\})?\s*<\/function>/gi)) sumar(m[1], json(m[2] || '{}'), m[0]);
+  for (const m of texto.matchAll(/\b([a-z]+(?:_[a-z]+)+)\s*\(\s*(\{[\s\S]*?\})?\s*\)/g)) sumar(m[1], json(m[2] || '{}'), m[0]);
+  for (const m of texto.matchAll(/\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}/g)) {
+    const o = json(m[0]);
+    if (!o || typeof o !== 'object') continue;
+    const clave = ['name', 'tool', 'function', 'herramienta', 'funcion', 'accion', 'action'].find((k) => typeof o[k] === 'string' && nombres.has(o[k]));
+    if (!clave) continue;
+    const { [clave]: nombre, arguments: argumentos, parameters, args, ...sueltos } = o;
+    sumar(nombre, (typeof argumentos === 'string' ? json(argumentos) : argumentos) || parameters || args || sueltos, m[0]);
+  }
+  return encontradas.length ? { llamadas: encontradas, texto: resto.replace(/\s+/g, ' ').trim() } : null;
+}
+
+function normalizarRespuesta(mensaje, nombres = null) {
+  let texto = String(mensaje.content || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+  let llamadas = (mensaje.tool_calls || []).filter((l) => l && l.function && l.function.name).map((l, i) => {
     let args = {};
     try { args = typeof l.function.arguments === 'string' ? JSON.parse(l.function.arguments || '{}') : (l.function.arguments || {}); } catch {}
     return { id: l.id || `llamada_${i}`, nombre: l.function.name, args: args && typeof args === 'object' ? args : {} };
   });
+  if (!llamadas.length) { const t = llamadasEnTexto(texto, nombres); if (t) { llamadas = t.llamadas; texto = t.texto; } }
   // Lo que se guarda en el historial: solo los campos estándar (algunos modelos agregan "reasoning").
   const paraHistorial = { role: 'assistant', content: texto || (llamadas.length ? null : '') };
   if (llamadas.length) paraHistorial.tool_calls = llamadas.map((l) => ({ id: l.id, type: 'function', function: { name: l.nombre, arguments: JSON.stringify(l.args) } }));
@@ -189,7 +216,7 @@ async function conProveedor(id, mensajes, herramientas, conImagen = false) {
       const mensaje = await consultar(p, modelo, mensajes, herramientas, conImagen);
       if (!conImagen) informe[id] = { ok: true, modelo, error: null, cuando: Date.now() };
       historial.anotar(`Modelo ${p.nombre} · ${modelo}: contestó en ${Date.now() - inicio} ms`);
-      return { ...normalizarRespuesta(mensaje), proveedor: id, modelo };
+      return { ...normalizarRespuesta(mensaje, new Set((herramientas || []).map((x) => (x.function || x).name).filter(Boolean))), proveedor: id, modelo };
     } catch (e) {
       ultimo = e;
       historial.anotar(`Modelo ${p.nombre} · ${modelo}: ${e.message}`);
@@ -256,4 +283,5 @@ function estado() {
 
 function olvidar() { enfriando.clear(); cache.clear(); sinExtra.clear(); for (const k of Object.keys(informe)) delete informe[k]; }
 
-module.exports = { preguntar, probar, estado, listarOllama, elegirDeGemini, olvidar, PROVEEDORES };
+module.exports = {
+  llamadasEnTexto, preguntar, probar, estado, listarOllama, elegirDeGemini, olvidar, PROVEEDORES };

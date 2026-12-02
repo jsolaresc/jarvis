@@ -3304,6 +3304,17 @@ prueba('estado de la PC: cada medida se lee en % o en GB, y un widget viejo mues
   assert.strictEqual(MEDIDAS.temp.corto, 'Temp. GPU'); assert.strictEqual(MEDIDAS.gpu.corto, 'GPU');
 });
 
+prueba('si el modelo escribe la herramienta como texto (en vez de llamarla), se toma como llamada y no se muestra', () => {
+  const { llamadasEnTexto } = require('../src/main/pensar');
+  const n = new Set(['terminar_conversacion', 'controlar_musica', 'abrir']);
+  assert.deepStrictEqual(llamadasEnTexto('{ "accion": "terminar_conversacion", "motivo": "sin_pedido" }', n).llamadas.map((l) => [l.nombre, l.args]), [['terminar_conversacion', { motivo: 'sin_pedido' }]]);
+  assert.strictEqual(llamadasEnTexto('<function=abrir>{"nombre":"spotify"}</function>', n).llamadas[0].args.nombre, 'spotify');
+  const m = llamadasEnTexto('Dale. controlar_musica({"accion":"pausa"})', n);
+  assert.strictEqual(m.texto, 'Dale.'); assert.strictEqual(m.llamadas[0].args.accion, 'pausa');
+  assert.strictEqual(llamadasEnTexto('{"accion":"pausa"}', n), null, 'un JSON que no nombra una herramienta no es una llamada');
+  assert.strictEqual(llamadasEnTexto('Son las cinco.', n), null);
+});
+
 prueba('encontrar el teléfono: la frase, el evento al celular y qué pasa si no está conectado', async () => {
   const comandos = require('../src/main/comandos');
   for (const f of ['¿Dónde está mi celular?', 'hacé sonar mi teléfono', '¿dónde dejé el celu?', '¿Y mi celular?', 'no encuentro el teléfono']) assert.deepStrictEqual(comandos.resolver(f).pasos, [{ tipo: 'buscar_telefono', accion: 'empezar' }], f);
@@ -3321,13 +3332,17 @@ prueba('charla: se anotan, se cuentan y, si el modelo no puede, sale uno anotado
   const t = await ch.contar(async () => { throw new Error('sin red'); }, { fuerte: true });
   assert.match(t, /de prueba/);
   assert.strictEqual(ch.modo(true), true); assert.strictEqual(ch.activo(), true); ch.modo(false);
-  assert.ok(['redoble', 'risas', 'grillos', 'trombon', 'aplausos'].includes(ch.efecto()));
+  const veces = Array.from({ length: 400 }, () => ch.efecto());
+  const con = veces.filter(Boolean).length;
+  assert.ok(con > 140 && con < 260, `más o menos la mitad de las veces (${con} de 400)`);
+  assert.ok(new Set(veces.filter(Boolean)).size >= 5, 'cualquiera de los efectos');
   // "Otro" después de un chiste: otro chiste, con su efecto (no se lo pasa al modelo como charla).
   const cerebro = require('../src/main/cerebro');
   const s = { historial: [], ultimoChiste: Date.now() };
   const otro = await cerebro.decidir('otro', s);
-  assert.ok(otro.efecto && otro.texto, `otro chiste con efecto: ${JSON.stringify(otro)}`);
-  assert.strictEqual((await cerebro.decidir('otro', { historial: [] })).efecto, undefined, 'sin chiste antes, "otro" no es un chiste');
+  assert.ok(otro.texto && s.ultimoChiste, `otro chiste: ${JSON.stringify(otro)}`);
+  const sin = { historial: [] }; await cerebro.decidir('otro', sin).catch(() => {});
+  assert.ok(!sin.ultimoChiste, 'sin chiste antes, "otro" no es un chiste');
 });
 
 prueba('personajes: cada uno suena con su voz base y guarda su propia personalidad', () => {
