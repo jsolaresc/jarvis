@@ -111,6 +111,20 @@ async function hasta(fn, ms = 20000, que = '') {
       await notch.evaluate((c) => window.jarvis.pedir('cfg:guardar', c), cfg0);
       await notch.evaluate(() => { document.getElementById('notch').classList.remove('abierto'); });
     }
+    // Efectos de sonido: cada uno suena (se renderiza sin parlantes y se mide que no sea silencio).
+    const niveles = await notch.evaluate(async () => {
+      const { tocarEfecto, NOMBRES_EFECTOS } = await import('./efectos.js');
+      const r = {};
+      for (const n of NOMBRES_EFECTOS) {
+        const ctx = new OfflineAudioContext(1, 44100 * 3.2, 44100);
+        tocarEfecto(ctx, ctx.destination, n);
+        const d = (await ctx.startRendering()).getChannelData(0);
+        let suma = 0; for (let i = 0; i < d.length; i++) suma += d[i] * d[i];
+        r[n] = Math.sqrt(suma / d.length);
+      }
+      return r;
+    });
+    for (const [n, v] of Object.entries(niveles)) assert.ok(v > 0.002, `el efecto ${n} suena (${v})`);
     // En reposo los ojos quedan en el centro de la pastilla (el aviso de acceso oculto no ocupa lugar).
     const centro = await notch.evaluate(() => { const o = document.getElementById('ojos'); o.style.setProperty('--mx', 0); o.style.setProperty('--my', 0); const a = o.getBoundingClientRect(); const p = document.getElementById('pastilla').getBoundingClientRect(); return (a.left + a.width / 2) - (p.left + p.width / 2); });
     assert.ok(Math.abs(centro) <= 1.5, `ojos centrados en reposo (corridos ${centro.toFixed(1)} px)`);

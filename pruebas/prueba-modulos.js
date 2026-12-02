@@ -3321,6 +3321,13 @@ prueba('charla: se anotan, se cuentan y, si el modelo no puede, sale uno anotado
   const t = await ch.contar(async () => { throw new Error('sin red'); }, { fuerte: true });
   assert.match(t, /de prueba/);
   assert.strictEqual(ch.modo(true), true); assert.strictEqual(ch.activo(), true); ch.modo(false);
+  assert.ok(['redoble', 'risas', 'grillos', 'trombon', 'aplausos'].includes(ch.efecto()));
+  // "Otro" después de un chiste: otro chiste, con su efecto (no se lo pasa al modelo como charla).
+  const cerebro = require('../src/main/cerebro');
+  const s = { historial: [], ultimoChiste: Date.now() };
+  const otro = await cerebro.decidir('otro', s);
+  assert.ok(otro.efecto && otro.texto, `otro chiste con efecto: ${JSON.stringify(otro)}`);
+  assert.strictEqual((await cerebro.decidir('otro', { historial: [] })).efecto, undefined, 'sin chiste antes, "otro" no es un chiste');
 });
 
 prueba('personajes: cada uno suena con su voz base y guarda su propia personalidad', () => {

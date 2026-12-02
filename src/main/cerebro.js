@@ -23,7 +23,7 @@ const calendario = require('./calendario');
 
 // main.js completa esto: { estado(fase, texto), salida(pcm, hz), cortar(), texto(quien, texto),
 //   modo(), vozDeWindows(texto) -> Promise, programas() -> [nombres] }
-const puente = { programas: () => [], vozDeWindows: async () => {}, cara: () => {} };
+const puente = { programas: () => [], vozDeWindows: async () => {}, cara: () => {}, efecto: () => {} };
 const expresion = require('./expresion');
 let caraForzada = ''; // la próxima frase que diga sale con esta cara (por ejemplo, "sorprendido" cuando aprende algo)
 function configurar(funciones) { Object.assign(puente, funciones); }
@@ -455,7 +455,10 @@ async function decidir(dicho, s) {
     s.historial.push({ role: 'user', content: dicho }, { role: 'assistant', content: texto });
     return { texto, terminar: false };
   }
-  const directo = comandos.resolver(dicho, { programas: puente.programas() });
+  let directo = comandos.resolver(dicho, { programas: puente.programas() });
+  // "Otro", "contame otro", "uno más" justo después de un chiste: otro chiste (no charla para el modelo).
+  if (!directo && s.ultimoChiste && Date.now() - s.ultimoChiste < 5 * 60000 && /^(?:y |dale |bueno )?(?:otro|otra|uno mas|otro mas|contame otro|deci otro|tira otro|otro chiste|mas|uno mas fuerte|otro peor|uno peor|mas negro)[.!?¡¿ ]*$/.test(comandos.limpiar ? comandos.limpiar(dicho) : String(dicho).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim()))
+    directo = { pasos: [{ tipo: 'chiste', ...(/fuerte|peor|negro/.test(String(dicho).toLowerCase()) ? { fuerte: true } : {}) }] };
   if (directo && directo.confirmar && confirmarActivo()) {
     s.pendiente = { directo, dicho };
     historial.anotar(`Regla directa con dudas: ${directo.confirmar}`);
@@ -477,9 +480,10 @@ async function decidir(dicho, s) {
   } else {
     r = directo ? await decidirSinModelo(directo) : await decidirConModelo(dicho, s);
   }
+  if (directo && (directo.pasos || []).some((p) => p.tipo === 'chiste')) { s.ultimoChiste = Date.now(); r.efecto = require('./chistes').efecto(); }
   if (r.pendiente) s.pendiente = r.pendiente;
   s.historial.push({ role: 'user', content: dicho }, { role: 'assistant', content: r.texto || 'Listo.' });
-  return { texto: r.texto, terminar: !!(r.terminar || s.terminar) };
+  return { texto: r.texto, terminar: !!(r.terminar || s.terminar), ...(r.efecto ? { efecto: r.efecto } : {}) };
 }
 
 // ---------- La conversación ----------
@@ -570,6 +574,12 @@ class Sesion {
     if (r.texto) {
       puente.texto('jarvis', r.texto);
       if (habla() && !this.callada) { puente.estado('hablando'); await hablar(r.texto); }
+    }
+    // Efectos de sonido: después de un chiste siempre; con lo demás, cada tanto (un "tadá" si salió, un trombón triste si no).
+    if (habla() && !this.callada && ((leerConfig().apariencia || {}).efectos !== false)) {
+      const fallo = /^(No pude|Algo falló|No encontré|No lo puedo)/.test(r.texto || '');
+      const cual = r.efecto || (Math.random() < 1 / 14 ? (fallo ? 'trombon' : exito ? 'tada' : '') : '');
+      if (cual) puente.efecto(cual);
     }
     this.ocupada = false;
     // Charla desde el celular: no abre el micrófono de la PC ni se cierra sola; devuelve la respuesta a quien preguntó.

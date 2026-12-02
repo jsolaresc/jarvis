@@ -5,6 +5,7 @@ import { usarNombre } from './nombre.js';
 import { sacarFoto, pcmAOgg } from './medios.js';
 import { Grabadora, recortarFinal } from './grabadora.js';
 import { MEDIDAS, ORDEN_MEDIDAS, medidasDe, tonoDe, lineaSvg } from './medidas-pc.js';
+import { tocarEfecto, tocarArchivo } from './efectos.js';
 import { normalizarLista, empaquetar } from './widgets.js';
 
 const jarvis = window.jarvis;
@@ -203,6 +204,16 @@ const voz = new Voz({
 });
 
 jarvis.escuchar('voz:salida', (pcm, hz) => voz.reproducir(pcm, hz));
+// Efectos de sonido (ba dum tss, grillos, trombón, aplausos, tadá, o uno propio): con el mismo volumen que la voz.
+jarvis.escuchar('efecto', async ({ nombre, datos }) => {
+  try {
+    if (!voz.salida) return;
+    if (datos) await tocarArchivo(voz.salida, voz.ganancia, datos);
+    else tocarEfecto(voz.salida, voz.ganancia, nombre);
+    if (['redoble', 'risas', 'aplausos', 'tada'].includes(nombre)) { notch.dataset.cara = 'contento'; setTimeout(() => { if (notch.dataset.cara === 'contento') delete notch.dataset.cara; }, 1800); }
+    if (['trombon', 'grillos'].includes(nombre)) { notch.dataset.cara = 'triste'; setTimeout(() => { if (notch.dataset.cara === 'triste') delete notch.dataset.cara; }, 2600); }
+  } catch {}
+});
 jarvis.escuchar('voz:cortar', () => voz.cortar());
 jarvis.escuchar('sonido', (id) => voz.sonido(id));
 

@@ -1111,6 +1111,23 @@ manejar('voces:guardarGuion', async (id) => {
 celular.configurar({ encontrado: (nombre) => { try { notch.webContents.send('decir', { texto: `¡${nombre || 'El celular'} apareció!` }); } catch {} historial.anotar(`Encontraste ${nombre || 'el celular'}.`); } });
 manejar('telefono:buscar', (accion) => acciones.ejecutarPaso({ tipo: 'buscar_telefono', accion: accion === 'parar' ? 'parar' : 'empezar' }, { porVoz: false }));
 manejar('voces:armar', (id, opciones) => vocesprop.armar(id, opciones || {}));
+// Efectos de sonido: los de Jarvis se sintetizan en el notch; los propios van en datos/efectos (risa*.mp3, redoble*.wav…:
+// el nombre del archivo dice para qué es; "risa" se usa también como risa grabada después de los chistes).
+const CARPETA_EFECTOS = path.join(require('./config').DATOS, 'efectos');
+const PROPIOS_PARA = { risas: /^ris|^laugh/i, redoble: /^redoble|^ba.?dum|^rimshot|^bateria/i, grillos: /^grillo|^cricket/i, trombon: /^trombon|^sad/i, aplausos: /^aplau|^applause/i, tada: /^tada|^fanfarria/i };
+function tocarEfecto(nombre) {
+  if (!notch || notch.isDestroyed()) return;
+  let archivos = [];
+  try { archivos = fs.readdirSync(CARPETA_EFECTOS).filter((f) => /\.(mp3|wav|ogg|m4a)$/i.test(f)); } catch {}
+  const propios = archivos.filter((f) => (PROPIOS_PARA[nombre] || /^$/).test(f));
+  // Con risas grabadas propias, después de un chiste a veces va la risa aunque haya salido otro efecto.
+  const risas = nombre !== 'risas' && Math.random() < 0.35 ? archivos.filter((f) => PROPIOS_PARA.risas.test(f)) : [];
+  const elegido = [...propios, ...risas][Math.floor(Math.random() * (propios.length + risas.length))];
+  if (elegido) { try { notch.webContents.send('efecto', { nombre, datos: new Uint8Array(fs.readFileSync(path.join(CARPETA_EFECTOS, elegido))) }); return; } catch {} }
+  notch.webContents.send('efecto', { nombre });
+}
+manejar('efectos:probar', (nombre) => { tocarEfecto(nombre); return true; });
+manejar('efectos:carpeta', async () => { fs.mkdirSync(CARPETA_EFECTOS, { recursive: true }); await shell.openPath(CARPETA_EFECTOS); return CARPETA_EFECTOS; });
 manejar('voces:nube', async (id) => {
   const r = vocesprop.paqueteNube(id);
   shell.showItemInFolder(r.zip); // para arrastrarlo a Drive
@@ -1689,6 +1706,7 @@ app.whenReady().then(async () => {
     texto: (quien, texto) => { if (notch) notch.webContents.send('texto', { quien, texto }); },
     // La cara de lo que dice: arranca en "en" ms (cuando esa frase empieza a sonar); "dura" 0 = hasta la próxima.
     cara: (cara, en = 0, dura = 0) => { if (notch && !notch.isDestroyed()) notch.webContents.send('cara', { cara: cara || '', en: Math.max(0, en), dura }); },
+    efecto: (nombre) => tocarEfecto(nombre),
     modo: () => leerConfig().modo,
     vozDeWindows,
     programas,

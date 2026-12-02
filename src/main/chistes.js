@@ -31,6 +31,19 @@ function anotar(texto) {
 const MENORES = /\b(beb[eé]s?|nen[ea]s?|ni[ñn][oa]s?|chic[oa]s?|menor(es)?|hij[oa]s?|infantes?|jard[ií]n|pedof|1[0-7] a[ñn]os|escuela|alumn)/i;
 const SEXUAL = /\b(cog|coj|pete|pija|paj|sexo|sexual|viol|tocando|orto|culo|acab|chup|necrof)/i;
 const sirveDeEjemplo = (t) => !(MENORES.test(t) && SEXUAL.test(t));
+// De base (para cuando todavía no anotaste ninguno): el tono que se busca.
+const BASE = [
+  'Siempre recuerdo las últimas palabras de mi abuelo: "No sueltes la escalera".',
+  'Pedí un aplauso para el asador y me miraron re mal. Nunca más vengo a una cremación.',
+  '¿Alguna vez viste correr a un ciego? Él tampoco.',
+  'Al fin mi abuela está en las redes. Un barco pesquero encontró su cadáver en la costa.',
+  '¿Qué es mejor que ganar una medalla de oro en los Juegos Paralímpicos? Caminar.',
+  '¿Cuál es la diferencia entre Jesús y un cuadro de Jesús? Que el cuadro se puede colgar con un solo clavo.',
+  '¿En qué se parecen un nene huérfano y uno sin brazos? En que ninguno de los dos puede abrazar a sus padres.',
+  '¿Por qué los nenes taiwaneses no creen en Papá Noel? Porque ellos hacen los juguetes.',
+  '¿Cuál es la parte más dura de un vegetal? La silla de ruedas.',
+  'Mi anterior relación terminó porque no le abrí la puerta del auto. Yo solo nadé para arriba.',
+];
 const azar = (lista, n) => [...lista].sort(() => Math.random() - 0.5).slice(0, n);
 const seNego = (t) => !t || t.length < 12 || /\b(no puedo|lo siento|no me siento|no es apropiado|prefiero no|no voy a|as an ai|i can't|i cannot)\b/i.test(t);
 
@@ -39,13 +52,15 @@ async function contar(preguntar, { fuerte = null } = {}) {
   const d = leer();
   const negro = fuerte === null ? d.activo : !!fuerte;
   const recientes = d.contados.slice(-25);
-  const ejemplos = azar(d.propios.filter((p) => sirveDeEjemplo(p.t)), 8).map((p) => `- ${p.t}`).join('\n');
+  const propios = d.propios.filter((p) => sirveDeEjemplo(p.t)).map((p) => p.t);
+  const ejemplos = azar(propios.length >= 6 ? propios : [...propios, ...BASE], 8).map((t) => `- ${t}`).join('\n');
   const sistema = negro
     ? ['Sos un comediante de humor negro rioplatense, filoso y sin anestesia. Contá UN chiste corto (hasta 3 oraciones), con un remate que sorprenda.',
       'Humor negro de verdad, sin temas prohibidos: muerte, enfermedades, discapacidad, religión, nacionalidades, política, sexo, tragedias, la desgracia ajena. Nadie se salva y nadie tiene trato especial: si se ríe de unos, se ríe de todos por igual.',
       'Que sea fuerte, que haga decir "uh, no" y reírse igual. La gracia está en el ingenio del remate, no en insultar: nada de insultos raciales ni palabras de odio.',
       'El único límite: nada sexual que involucre a menores.',
-      ejemplos ? `Al usuario le gustan estos, que anotó él: mismo estilo, pero subí la vara (nuevos, no los repitas):\n${ejemplos}` : '',
+      `Este es el nivel que le gusta al usuario (mismo estilo, pero subí la vara; nuevos, no los repitas):\n${ejemplos}`,
+      'Un chiste blanco, tierno o "de papá" es un error: si no duele un poco, no sirve.',
       recientes.length ? `Ya contaste estos, no los repitas: ${recientes.join(' | ')}` : '',
       'Respondé solo con el chiste, sin presentarlo ni explicarlo.'].filter(Boolean).join('\n')
     : ['Contá UN chiste corto y bueno (hasta 3 oraciones), con humor argentino, apto para cualquiera.',
@@ -64,4 +79,7 @@ async function contar(preguntar, { fuerte = null } = {}) {
   return texto;
 }
 
-module.exports = { modo, activo, anotar, contar };
+// Un efecto para después del chiste: el clásico "ba dum tss" casi siempre, a veces otro.
+function efecto() { const r = Math.random(); return r < 0.55 ? 'redoble' : r < 0.7 ? 'risas' : r < 0.82 ? 'grillos' : r < 0.92 ? 'trombon' : 'aplausos'; }
+
+module.exports = { modo, activo, anotar, contar, efecto };

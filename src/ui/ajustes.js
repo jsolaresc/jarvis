@@ -2144,6 +2144,10 @@ const secciones = {
         'Qué tan fuerte se escucha Jarvis en relación al resto de la PC.'),
       campo('Volumen de Windows', boton('Abrir el mezclador de volumen', () => pedir('windows:mezclador'), 'chico'),
         'Para subir o bajar Jarvis por separado del resto de los programas.'),
+      campo('Efectos de sonido', [casilla(cfg.apariencia, 'efectos', guardar, true), h('span', {}, 'Ba dum tss después de un chiste y, cada tanto, un tadá o un trombón triste')],
+        'Los hace Jarvis en el momento, con el volumen de su voz. Podés sumar los tuyos (una risa grabada de la tele, por ejemplo): poné el archivo en la carpeta de efectos con un nombre que empiece con "risa", "redoble", "grillos", "trombon", "aplausos" o "tada".'),
+      campo('Probar', h('div', { class: 'fila' }, ...[['redoble', 'Ba dum tss'], ['grillos', 'Grillos'], ['trombon', 'Trombón triste'], ['aplausos', 'Aplausos'], ['tada', 'Tadá']].map(([n, t]) => boton(t, () => pedir('efectos:probar', n), 'chico')),
+        boton('Abrir la carpeta de efectos', () => pedir('efectos:carpeta').catch((e) => avisarGuardado(e.message)), 'chico'))),
       ...tusVoces(opcionesBase, nombreBase),
     ];
     const basico = [
