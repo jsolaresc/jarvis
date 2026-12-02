@@ -2,6 +2,25 @@
 
 Cada Release de GitHub toma de acá la sección de su versión. Al subir de versión, sumar la sección nueva arriba de todo.
 
+## 1.1.18
+
+**Encontrar el teléfono**
+- Decile a Jarvis en la PC "¿dónde está mi celular?", "hacé sonar mi teléfono" o "¿dónde dejé el celu?". El celular suena **como alarma, aunque esté en silencio o en vibración**, y vibra hasta que tocás "Lo encontré" o abrís la app. Se corta solo a los 5 minutos y deja el volumen como estaba.
+- Funciona con la app cerrada si está prendido "Avisos al instante" (Ajustes de la app). También está el botón "Hacer sonar" en Ajustes → Celular de la PC.
+
+**Voces**
+- **Personajes**: una voz base (Daniela, Dave, una propia…) con **su propia personalidad** (modismos, cómo te trata, palabras en otro idioma). La personalidad queda guardada en el personaje: si cambiás de voz y volvés, sigue igual.
+- **Entrenar una voz en la nube**, gratis y sin instalar nada: Jarvis arma el paquete y abre Google Colab, que entrena en una placa de video de Google. Después cargás el resultado en Jarvis.
+- **Instalar una voz (.onnx)**: cualquier voz Piper que bajes queda instalada en Jarvis.
+
+**Estado de la PC**
+- Memoria en **porcentaje o en GB**. La placa de video tiene temperatura, uso y memoria por separado, y cada gráfico dice qué muestra y su máximo.
+- En el widget del notch elegís **qué medidas ver** y **cómo**: barras, gráficos o solo números.
+
+**Arreglos**
+- **El mouse ya no se traba al abrir Jarvis.**
+- Varias respuestas internas más cortas para el modelo, que gastan menos cupo.
+
 ## 1.1.17
 
 - **Ojos centrados** en el notch: el aviso de acceso remoto, aunque estuviera oculto, los corría a la izquierda.
