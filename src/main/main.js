@@ -1114,7 +1114,8 @@ manejar('voces:instalarGaleria', async (clave) => {
 });
 manejar('voces:nube', async (id) => {
   const r = vocesprop.paqueteNube(id);
-  shell.showItemInFolder(path.join(r.carpeta, 'wavs.zip'));
+  shell.showItemInFolder(r.zip); // para arrastrarlo a Drive
+  shell.openExternal(r.drive);
   shell.openExternal(r.colab);
   return r;
 });

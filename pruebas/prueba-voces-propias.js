@@ -162,16 +162,19 @@ function wavDe(archivo, ráfagas, hz = 24000) {
   // ---------- paquete para entrenar en la nube (Colab) ----------
   const nube = voz.paqueteNube(id);
   assert.strictEqual(nube.frases, set.frases);
-  const trans = fs.readFileSync(path.join(nube.carpeta, 'transcripcion.txt'));
-  assert.ok(trans[0] !== 0xef, 'transcripción sin BOM');
-  const lineas = trans.toString('utf8').trim().split('\n');
+  assert.match(nube.nombreZip, /^Jarvis-voz-[a-z0-9-]+\.zip$/);
+  const entradas = {};
+  require('../src/main/zip').conZip(nube.zip, (z) => { for (const e of z.entradas) entradas[e.nombre] = z.leer(e); });
+  const meta = entradas['metadata.csv'];
+  assert.ok(meta[0] !== 0xef, 'metadata sin BOM');
+  const lineas = meta.toString('utf8').trim().split('\n');
   assert.strictEqual(lineas.length, nube.frases);
-  assert.ok(lineas.every((l, i) => l.startsWith(`wavs/${i + 1}.wav|`)), 'líneas wavs/N.wav|texto');
-  const nombres = [];
-  require('../src/main/zip').conZip(path.join(nube.carpeta, 'wavs.zip'), (z) => { for (const e of z.entradas || z) nombres.push(e.nombre || e.name); });
-  assert.deepStrictEqual(nombres.slice(0, 3), ['1.wav', '2.wav', '3.wav']);
-  assert.ok(fs.existsSync(path.join(nube.carpeta, 'Cómo entrenar en la nube.txt')));
-  ok('paquete para la nube: wavs.zip numerado y transcripción wavs/N.wav|texto');
+  assert.ok(lineas.every((l, i) => l.startsWith(`wavs/${i + 1}.wav|`) && entradas[`wavs/${i + 1}.wav`]), 'wavs/N.wav|texto y el audio adentro');
+  const datosVoz = JSON.parse(entradas['jarvis-voz.json'].toString('utf8'));
+  assert.strictEqual(datosVoz.idioma, 'es-419'); assert.strictEqual(datosVoz.frases, nube.frases); assert.ok(datosVoz.slug);
+  assert.match(nube.colab, /jsolaresc\/jarvis\/blob\/main\/notebooks\/jarvis-entrenar-voz\.ipynb$/);
+  assert.ok(fs.existsSync(path.join(__dirname, '..', 'notebooks', 'jarvis-entrenar-voz.ipynb')), 'el cuaderno está en el repo');
+  ok('paquete para la nube: un zip con wavs/, metadata.csv y jarvis-voz.json para el cuaderno de Jarvis');
 
   // ---------- tokens y metadatos con una voz Piper real ----------
   const piper = process.argv[2] || ['/tmp/jmod/vits-piper-es_AR-daniela-high'].find((d) => fs.existsSync(d));

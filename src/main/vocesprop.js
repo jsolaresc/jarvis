@@ -308,12 +308,11 @@ function archivoDeClip(id, clipId) {
 const EPOCAS = { rapido: 600, normal: 1200, completo: 2000 };
 const limpiarCsv = (t) => String(t).replace(/[|\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
 
-// Entrenar en la nube (Google Colab, gratis, sin instalar nada en la PC): un zip con los audios numerados (1.wav, 2.wav…) y
-// la transcripción "wavs/1.wav|texto", que es lo que pide el cuaderno de entrenamiento de Piper de Mateo Cedillo
-// (rmcpantoja/piper, notebooks/piper_multilingual_training_notebook.ipynb). El resultado (.onnx + .onnx.json) se carga igual
-// que una voz entrenada en la PC.
-const COLAB_ENTRENAR = 'https://colab.research.google.com/github/rmcpantoja/piper/blob/master/notebooks/piper_multilingual_training_notebook.ipynb';
-const COLAB_EXPORTAR = 'https://colab.research.google.com/github/rmcpantoja/piper/blob/master/notebooks/piper_model_exporter.ipynb';
+// Entrenar en la nube (Google Colab, gratis, sin instalar nada en la PC) con el cuaderno de Jarvis (notebooks/ en este
+// repositorio): se sube un solo zip a Drive y se toca "Ejecutar todo". El zip trae wavs/1.wav… y metadata.csv con
+// "wavs/N.wav|texto" (el formato de Piper) y jarvis-voz.json (nombre, idioma). La voz lista vuelve como .onnx + .onnx.json.
+const COLAB_ENTRENAR = 'https://colab.research.google.com/github/jsolaresc/jarvis/blob/main/notebooks/jarvis-entrenar-voz.ipynb';
+const DRIVE = 'https://drive.google.com/drive/my-drive';
 function frasesBuenas(id) {
   const cs = leer(archivoClips(id), []);
   return { cs, buenos: cs.filter((c) => c.texto && c.segundos >= MIN_FRASE && c.segundos <= MAX_FRASE && fs.existsSync(path.join(dirDe(id), 'clips', c.archivo))) };
@@ -325,32 +324,27 @@ function paqueteNube(id) {
   const salida = path.join(dirDe(id), 'entrenamiento', 'nube');
   fs.rmSync(salida, { recursive: true, force: true });
   fs.mkdirSync(salida, { recursive: true });
-  const { escribirZip } = require('./zip');
-  escribirZip(path.join(salida, 'wavs.zip'), buenos.map((c, i) => ({ nombre: `${i + 1}.wav`, ruta: path.join(dirDe(id), 'clips', c.archivo) })));
-  fs.writeFileSync(path.join(salida, 'transcripcion.txt'), `${buenos.map((c, i) => `wavs/${i + 1}.wav|${limpiarCsv(c.texto)}`).join('\n')}\n`, 'utf8'); // UTF-8 sin BOM
   const segundos = buenos.reduce((n, c) => n + c.segundos, 0);
+  const slugVoz = slug(p.nombre) || 'voz';
+  const nombreZip = `Jarvis-voz-${slugVoz}.zip`;
+  const datos = { nombre: p.nombre, slug: slugVoz, idioma: p.espeak || ESPEAK, frases: buenos.length, minutos: Math.round(segundos / 6) / 10 };
+  const { escribirZip } = require('./zip');
+  escribirZip(path.join(salida, nombreZip), [
+    ...buenos.map((c, i) => ({ nombre: `wavs/${i + 1}.wav`, ruta: path.join(dirDe(id), 'clips', c.archivo) })),
+    { nombre: 'metadata.csv', datos: Buffer.from(`${buenos.map((c, i) => `wavs/${i + 1}.wav|${limpiarCsv(c.texto)}`).join('\n')}\n`, 'utf8') }, // UTF-8 sin BOM
+    { nombre: 'jarvis-voz.json', datos: Buffer.from(JSON.stringify(datos, null, 1), 'utf8') },
+  ]);
   const pasos = [
-    `Voz "${p.nombre}": ${buenos.length} frases, ${Math.round(segundos / 6) / 10} minutos de audio.`,
+    `Voz "${p.nombre}": ${buenos.length} frases, ${datos.minutos} minutos de audio.`,
     '',
-    'Entrenar en la nube (Google Colab, gratis). No hay que instalar nada: corre en una placa de video de Google.',
-    '',
-    '1. Subí "wavs.zip" a tu Google Drive, en "Mi unidad" (la raíz).',
-    `2. Abrí el cuaderno de entrenamiento: ${COLAB_ENTRENAR}`,
-    '   Arriba: Entorno de ejecución → Cambiar tipo de entorno de ejecución → GPU (T4). Aceptá conectar Google Drive cuando lo pida.',
-    '3. Ejecutá las celdas en orden (el botón ▶ de cada una):',
-    '   - "1. Extract dataset": dejá la ruta /content/drive/MyDrive/wavs.zip.',
-    '   - "2. Upload the transcript file": subí "transcripcion.txt" (esta carpeta). No uses la transcripción automática: la tuya es mejor.',
-    '   - "3. Preprocess dataset": idioma "Español (Latinoamericano)" y un nombre para la voz.',
-    '   - "4. Settings": acción "finetune" (parte de una voz en español ya entrenada) y calidad "medium".',
-    '   - "6. Train": dejalo correr. Con unas 300 frases, de 2 a 4 horas. Colab gratis corta cerca de las 4 horas: lo hecho queda en tu Drive y se sigue con "Continue training".',
-    `4. Cuando suene bien, exportala con este otro cuaderno: ${COLAB_EXPORTAR}`,
-    '   Te deja dos archivos: <nombre>.onnx y <nombre>.onnx.json. Bajalos juntos a la misma carpeta.',
-    '5. En Jarvis: Voz → esta voz → "Cargar la voz entrenada" y elegí el .onnx.',
-    '',
-    'Los cuadernos son de la comunidad de Piper (están en inglés y pueden cambiar un poco los nombres de las celdas).',
+    `1. Subí "${nombreZip}" a tu Google Drive, a una carpeta llamada "Jarvis" (creala si no existe).`,
+    `2. Abrí el cuaderno de Jarvis: ${COLAB_ENTRENAR}`,
+    '3. Arriba: Entorno de ejecución → Cambiar tipo de entorno de ejecución → GPU T4 → Guardar.',
+    '4. Entorno de ejecución → Ejecutar todo. Aceptá el permiso de Drive. Si Colab corta, otra vez "Ejecutar todo": sigue desde donde quedó.',
+    '5. Al terminar, en Drive → Jarvis → "voces listas" están el .onnx y el .onnx.json: bajalos juntos y en Jarvis tocá "Instalar una voz (.onnx)".',
   ];
   fs.writeFileSync(path.join(salida, 'Cómo entrenar en la nube.txt'), pasos.join('\r\n'), 'utf8');
-  return { carpeta: salida, frases: buenos.length, minutos: Math.round(segundos / 6) / 10, colab: COLAB_ENTRENAR, exportar: COLAB_EXPORTAR };
+  return { carpeta: salida, zip: path.join(salida, nombreZip), nombreZip, frases: buenos.length, minutos: datos.minutos, colab: COLAB_ENTRENAR, drive: DRIVE };
 }
 
 function armar(id, { calidad = 'normal' } = {}) {
@@ -420,6 +414,7 @@ if [ ! -f .jarvis-listo ]; then
   python3 -m pip install -U pip
   python3 -m pip install -e '.[train]'
   ./build_monotonic_align.sh
+  python3 setup.py build_ext --inplace   # el puente con espeak (sin esto, falla al empezar a entrenar)
   touch .jarvis-listo
 fi
 
@@ -449,6 +444,8 @@ python3 -m piper.train fit \\
   --data.cache_dir "$TRABAJO/cache" \\
   --data.config_path "$TRABAJO/$NOMBRE.onnx.json" \\
   --data.batch_size "$BATCH" \\
+  --data.validation_split 0 \\
+  --data.num_test_examples 0 \\
   --model.mos_metric none \\
   --trainer.max_epochs "$EPOCAS" \\
   "\${EXTRA[@]}"
@@ -456,7 +453,17 @@ python3 -m piper.train fit \\
 echo "== 6/6  Exportando la voz"
 FINAL="$(ls -t "$TRABAJO"/lightning_logs/*/checkpoints/last.ckpt 2>/dev/null | head -1)"
 [ -n "$FINAL" ] || { echo "No encuentro el punto de control final."; exit 1; }
-python3 -m piper.train.export_onnx --checkpoint "$FINAL" --output-file "$TRABAJO/$NOMBRE.onnx"
+# Modo clásico de torch.onnx (dynamo=False): desde torch 2.9 el nuevo es el predeterminado y con este modelo falla.
+cat > "$TRABAJO/exportar.py" <<'PY'
+# Exporta con el modo clásico de torch.onnx (dynamo=False): desde torch 2.9 el modo nuevo es el predeterminado y con este modelo falla.
+import sys, functools, torch
+_original = torch.onnx.export
+if "dynamo" in _original.__code__.co_varnames: torch.onnx.export = functools.partial(_original, dynamo=False)
+from piper.train.export_onnx import main
+sys.argv = ["export_onnx"] + sys.argv[1:]
+main()
+PY
+python3 "$TRABAJO/exportar.py" --checkpoint "$FINAL" --output-file "$TRABAJO/$NOMBRE.onnx"
 mkdir -p "$AQUI/resultado"
 cp "$TRABAJO/$NOMBRE.onnx" "$AQUI/resultado/voz.onnx"
 cp "$TRABAJO/$NOMBRE.onnx.json" "$AQUI/resultado/voz.onnx.json"
