@@ -2,6 +2,13 @@
 
 Cada Release de GitHub toma de acá la sección de su versión. Al subir de versión, sumar la sección nueva arriba de todo.
 
+## 1.1.19
+
+**Voces**
+- **Voces gratis para bajar**: en Ajustes → Voz está el catálogo oficial de Piper. Escuchás la muestra y la instalás con un clic, sin entrenar nada. Hay varios idiomas.
+- **Entrenar en la nube, más simple**: Jarvis arma un solo zip; lo subís a la carpeta "Jarvis" de tu Google Drive, abrís el cuaderno de Jarvis en Colab y tocás "Ejecutar todo". Si Colab corta, otra vez "Ejecutar todo" y sigue desde donde quedó. La voz lista aparece en Drive → Jarvis → "voces listas".
+- Arreglos en el entrenamiento en la PC: faltaba un paso al instalar, se trababa al terminar cada época y fallaba al exportar con las versiones nuevas de torch.
+
 ## 1.1.18
 
 **Encontrar el teléfono**
