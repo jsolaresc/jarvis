@@ -15,7 +15,7 @@ function configurar(g) { ganchos = { ...ganchos, ...g }; }
 // id, nombre, para qué sirve, peso aproximado y cómo saber si está.
 const LISTA = [
   { id: 'voz', nombre: 'Escuchar y hablar', detalle: 'El modelo que pasa tu voz a texto, el detector de voz y una voz para contestar. Sin esto solo se le puede escribir.', mb: 530, recomendado: true,
-    ids: () => ['vad', 'oido', modelos.idDeVoz(leerConfig().habla.voz) || 'voz-claude'] },
+    ids: () => ['vad', 'oido', modelos.idDeVoz(require('./config').vozBase(leerConfig())) || 'voz-claude'] },
   { id: 'voz-daniela', nombre: 'Voz argentina (Daniela)', detalle: 'Otra voz para que te conteste, con tonada rioplatense.', mb: 110, ids: () => ['voz-daniela'] },
   { id: 'voz-kokoro', nombre: 'Voces más naturales (Dora y Alex)', detalle: 'Voces Kokoro: suenan más naturales, con acento neutro. Tardan un poco más en arrancar.', mb: 365, ids: () => ['voz-dora'] },
   { id: 'ffmpeg', nombre: 'ffmpeg (video y audio)', detalle: 'Para los clips de pantalla, las notas de voz en M4A, entrenar voces y unir video y audio al descargar.', mb: 81, ids: () => ['ffmpeg'] },

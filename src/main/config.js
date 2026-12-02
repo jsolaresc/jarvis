@@ -39,7 +39,7 @@ const CONFIG_DEFECTO = {
   escucha: { motor: 'local', seguir: 'pregunta', confirmar: 'dudas', confirmarAgendados: false, segundosExtra: 7, silencioMs: 700 },
   // Hablar: una voz neuronal que corre en esta PC, o la voz de Windows ('windows').
   // personalidades: { '<id de la voz>': 'texto' } = cómo habla Jarvis cuando usa esa voz (modismos, tono, humor). Se suma a sus instrucciones.
-  habla: { voz: 'claude', velocidad: 1, personalidades: {} },
+  habla: { voz: 'claude', velocidad: 1, personalidades: {}, perfiles: [] },
   // Entender pedidos libres: se prueban en este orden los que estén configurados; si uno se queda
   // sin cuota o falla, se pasa al siguiente. "modelo" vacío = Jarvis elige solo.
   ia: {
@@ -345,10 +345,15 @@ function buscarPorNombre(lista, pedido, campo = 'nombre') {
 // Qué se muestra en el panel del notch al pasar el mouse, según el modo (cada modo puede cambiarlo en Ajustes → Modos).
 const PANEL_BASE = { texto: true, avisos: true, acciones: true, musica: true, clips: false };
 // clips: ¿los clips corren en este modo? (los widgets solo muestran los controles). widgets: lo que muestra el panel, en orden.
+// Personajes: una voz con nombre propio = una voz base (Daniela, Dave, una propia…) + su personalidad (el prompt).
+// habla.voz puede ser "perfil-<id>": para hablar se usa la voz base, y para pensar, la personalidad del personaje.
+const perfilDe = (c, voz = ((c || {}).habla || {}).voz) => (String(voz || '').startsWith('perfil-') ? (((c || {}).habla || {}).perfiles || []).find((p) => `perfil-${p.id}` === voz) || null : null);
+const vozBase = (c, voz = ((c || {}).habla || {}).voz) => { const p = perfilDe(c, voz); return p ? p.base || 'claude' : voz; };
+const personalidadDe = (c, voz = ((c || {}).habla || {}).voz) => { const p = perfilDe(c, voz); return String(p ? p.personalidad || '' : (((c || {}).habla || {}).personalidades || {})[voz] || ''); };
 const panelDeModo = (modo) => { const p = { ...PANEL_BASE, ...((modo && modo.panel) || {}) }; p.widgets = Array.isArray(p.widgets) ? p.widgets : widgetsDeBanderas(p); return p; };
 
 module.exports = {
-  PANEL_BASE, panelDeModo, widgetsDeBanderas,
+  PANEL_BASE, panelDeModo, widgetsDeBanderas, perfilDe, vozBase, personalidadDe,
   RAIZ, DATOS, leerConfig, guardarConfig, leerRutinas, guardarRutinas,
   leerJSON, guardarJSON, normalizar, buscarPorNombre, nombresDe, nombrePrincipal, conSinonimos,
 };

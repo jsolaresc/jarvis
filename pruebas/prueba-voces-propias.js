@@ -159,6 +159,20 @@ function wavDe(archivo, ráfagas, hz = 24000) {
   execFileSync('bash', ['-n', path.join(dir, 'entrenar.sh')]); // sintaxis de bash válida
   ok('armar el set: audio, metadata.csv, entrenar.sh (bash válido), entrenar.bat, LEEME');
 
+  // ---------- paquete para entrenar en la nube (Colab) ----------
+  const nube = voz.paqueteNube(id);
+  assert.strictEqual(nube.frases, set.frases);
+  const trans = fs.readFileSync(path.join(nube.carpeta, 'transcripcion.txt'));
+  assert.ok(trans[0] !== 0xef, 'transcripción sin BOM');
+  const lineas = trans.toString('utf8').trim().split('\n');
+  assert.strictEqual(lineas.length, nube.frases);
+  assert.ok(lineas.every((l, i) => l.startsWith(`wavs/${i + 1}.wav|`)), 'líneas wavs/N.wav|texto');
+  const nombres = [];
+  require('../src/main/zip').conZip(path.join(nube.carpeta, 'wavs.zip'), (z) => { for (const e of z.entradas || z) nombres.push(e.nombre || e.name); });
+  assert.deepStrictEqual(nombres.slice(0, 3), ['1.wav', '2.wav', '3.wav']);
+  assert.ok(fs.existsSync(path.join(nube.carpeta, 'Cómo entrenar en la nube.txt')));
+  ok('paquete para la nube: wavs.zip numerado y transcripción wavs/N.wav|texto');
+
   // ---------- tokens y metadatos con una voz Piper real ----------
   const piper = process.argv[2] || ['/tmp/jmod/vits-piper-es_AR-daniela-high'].find((d) => fs.existsSync(d));
   if (piper) {
@@ -236,7 +250,7 @@ function wavDe(archivo, ráfagas, hz = 24000) {
   assert.strictEqual(prRec.clips, antesPr.clips); assert.strictEqual(prRec.espeak, 'es-419');
   assert.deepStrictEqual(prRec.clipsLista.map((c) => [c.texto, c.guion, c.revisar]), antesPr.clipsLista.map((c) => [c.texto, c.guion, c.revisar]));
   assert.ok(fs.readFileSync(voz.archivoDeClip(rec.id, prRec.clipsLista[0].id)).equals(fs.readFileSync(voz.archivoDeClip(id, antesPr.clipsLista[0].id))), 'el audio llega igual');
-  assert.strictEqual(prRec.resultado, true, 'trae también la voz entrenada si había');
+  if (piper) assert.strictEqual(prRec.resultado, true, 'trae también la voz entrenada si había'); // sin voz de ejemplo no hubo voz entrenada que traer
   await voz.agregarGrabacion(rec.id, unaFrase, { guion: 200 });
   assert.strictEqual(voz.proyecto(rec.id).clips, antesPr.clips + 1, 'se puede seguir grabando sin pisar nada');
   // un respaldo armado a mano con nombres peligrosos no escribe afuera

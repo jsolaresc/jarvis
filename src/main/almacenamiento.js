@@ -48,7 +48,7 @@ async function resumen() {
   const grupos = [];
 
   // ---- Voces ----
-  const vozActual = modelos.idDeVoz(c.habla.voz);
+  const vozActual = modelos.idDeVoz(require('./config').vozBase(c));
   const items = [];
   const vistos = new Set();
   for (const [id, m] of Object.entries(modelos.CATALOGO)) {

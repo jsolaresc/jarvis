@@ -110,7 +110,7 @@ function herramientas() {
 function instrucciones() {
   const c = leerConfig();
   const lista = (titulo, items) => (items.length ? `${titulo}: ${items.join(', ')}.` : null);
-  const personalidad = String(((c.habla || {}).personalidades || {})[(c.habla || {}).voz] || '').replace(/\s+/g, ' ').trim().slice(0, 2000);
+  const personalidad = require('./config').personalidadDe(c).replace(/\s+/g, ' ').trim().slice(0, 2000);
   return [
     `Sos ${c.nombre}, el asistente de voz personal${c.usuario ? ` de ${c.usuario}` : ''}, y vivís en su PC con Windows.`,
     'Lo que escribas se dice en voz alta: español rioplatense (voseo), cálido y directo, una o dos frases cortas, sin listas, símbolos ni emojis.',
@@ -195,7 +195,7 @@ async function hablar(texto) {
   if (!limpio || !habla()) { if (limpio) puente.cara(forzada || expresion.caraDe(limpio), 0, 4000); return; }
   const c = leerConfig();
   const turno = ++turnoDeVoz;
-  const idVoz = modelos.idDeVoz(c.habla.voz);
+  const idVoz = modelos.idDeVoz(require('./config').vozBase(c));
   const conCaras = (c.apariencia || {}).caras !== false;
   if (idVoz && modelos.instalado(idVoz)) {
     try {
@@ -206,7 +206,7 @@ async function hablar(texto) {
         if (turno !== turnoDeVoz) return;
         const cara = conCaras ? (i === 0 && forzada) || expresion.caraDe(frase) : '';
         let primera = true;
-        await oido.decir(frase, c.habla.voz, c.habla.velocidad, (pcm, hz) => {
+        await oido.decir(frase, require('./config').vozBase(c), c.habla.velocidad, (pcm, hz) => {
           if (turno !== turnoDeVoz) return;
           const enteros = muestras(pcm);
           const empieza = Math.max(Date.now(), finAudio);
@@ -244,6 +244,7 @@ function fraseDePrueba() {
 
 // Para el botón "Probar" de Ajustes: devuelve el audio (PCM de 16 bits) y a cuántos Hz está.
 async function probarVoz(voz) {
+  voz = require('./config').vozBase(require('./config').leerConfig(), voz); // un personaje suena con su voz base
   const id = modelos.idDeVoz(voz);
   if (!id) throw new Error('Esa voz no existe.');
   if (!modelos.instalado(id)) await modelos.bajar(id);

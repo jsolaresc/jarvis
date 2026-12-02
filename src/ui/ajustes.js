@@ -377,11 +377,49 @@ function editorPersonalidad(vozId) {
     h('p', { class: 'ayuda' }, 'Esto cambia qué dice Jarvis (vocabulario, modismos, humor, tono) cuando habla con esta voz. La tonada, en cambio, la da el audio con el que se entrenó la voz, no el texto. Las respuestas fijas (como "listo" o los avisos) no pasan por acá. Un modelo gratuito puede negarse a insultar o hacerlo a medias.'));
 }
 
+// Personajes: una voz base + su propia personalidad (el prompt vive adentro del personaje, no al lado del selector).
+const perfilUI = (voz = cfg.habla.voz) => (String(voz || '').startsWith('perfil-') ? (cfg.habla.perfiles || []).find((p) => `perfil-${p.id}` === voz) || null : null);
+const vozBaseUI = (voz = cfg.habla.voz) => { const p = perfilUI(voz); return p ? p.base || 'claude' : voz; };
+function editorPersonaje(p, opcionesBase) {
+  const area = h('textarea', { class: 'vp-personalidad', rows: 6, maxLength: 2000, 'aria-label': `Personalidad de ${p.nombre}`,
+    placeholder: 'Ej.: Hablá como un paraguayo: modismos de allá (che ra\'a, nde, vai vai, ¿verdad que sí?), tratame de "Señor Joaquín" y de vez en cuando soltá alguna palabra en guaraní.',
+    oninput: (e) => { p.personalidad = e.target.value; guardar(); } });
+  area.value = p.personalidad || '';
+  return h('div', { class: 'vp-pers' },
+    campo('Nombre', texto(p, 'nombre', () => { guardar(); }, { placeholder: 'Ej.: El paraguayo' })),
+    campo('Suena con', h('select', { onchange: (e) => { p.base = e.target.value; guardar(); pintar(); } }, opcionesBase.map((o) => h('option', { value: o.valor, selected: o.valor === (p.base || 'claude') }, o.nombre))),
+      'La voz que pone el sonido. La tonada la da esa voz; lo que dice (modismos, cómo te trata, palabras en otro idioma) lo da la personalidad.'),
+    campo('Personalidad', [area, h('div', { class: 'fila' }, h('span', { class: 'ayuda' }, 'Ejemplos:'), ...PERSONALIDADES.map(([n, t]) => boton(n, () => { area.value = t; area.dispatchEvent(new Event('input')); }, 'chico')))],
+      'Queda guardada en este personaje: si cambiás a otra voz y después volvés, sigue igual.'),
+    h('div', { class: 'fila' }, boton('Borrar este personaje', async () => {
+      if (!(await confirmar({ titulo: `Borrar "${p.nombre}"`, texto: 'Se borra el personaje y su personalidad. La voz base no se toca.', si: 'Borrar', peligro: true }))) return;
+      cfg.habla.perfiles = (cfg.habla.perfiles || []).filter((x) => x !== p);
+      if (cfg.habla.voz === `perfil-${p.id}`) cfg.habla.voz = p.base || 'claude';
+      guardar(); pintar();
+    }, 'chico peligro')));
+}
+function nuevoPersonaje() {
+  cfg.habla.perfiles = cfg.habla.perfiles || [];
+  const id = Date.now().toString(36);
+  cfg.habla.perfiles.push({ id, nombre: 'Nuevo personaje', base: vozBaseUI(), personalidad: '' });
+  cfg.habla.voz = `perfil-${id}`;
+  guardar(); pintar();
+}
+
 function vistaListaDeVoces() {
   const nueva = { nombre: '', espeak: 'es-419' };
   const crearBoton = boton('Crear', async () => {
     try { const r = await pedir('voces:crear', { nombre: nueva.nombre, espeak: nueva.espeak }); await cargarVoces(); await abrirVoz(r.id); } catch (e) { avisarGuardado(e.message); }
   }, 'principal');
+  const instalarBoton = boton('Instalar una voz (.onnx)…', async () => {
+    try {
+      const r = await pedir('voces:instalarArchivo');
+      if (!r) return;
+      voces = await pedir('modelos:estado');
+      avisarGuardado(r.falta ? `Instalada. ${r.falta}` : `Instalé la voz "${r.nombre}". Elegila en Voz de Jarvis o creá un personaje con ella.`);
+      await cargarVoces();
+    } catch (e) { avisarGuardado(`No pude instalarla: ${e.message}`); }
+  });
   const importarBoton = boton('Importar una voz o un respaldo (zip)…', async () => {
     try {
       const r = await pedir('voces:importarPaquete');
@@ -404,13 +442,13 @@ function vistaListaDeVoces() {
   const nombreLindo = (x) => String(x.nombre).replace(/ \(voz propia\)$/, '');
   return [
     h('h2', {}, 'Entrenar una voz nueva'),
-    h('p', { class: 'ayuda' }, 'Cada voz tiene su nombre, sus grabaciones y su personalidad, y podés tener todas las que quieras. Juntás audios grabando leyendo un guion o subiendo audios (MP3, M4A, WAV, audios de WhatsApp) que te manden; Jarvis los corta en frases y arma el set, y el entrenamiento corre en la placa NVIDIA de esta PC con un script de un clic.'),
+    h('p', { class: 'ayuda' }, 'Cada voz tiene su nombre, sus grabaciones y su personalidad, y podés tener todas las que quieras. Juntás audios grabando leyendo un guion o subiendo audios (MP3, M4A, WAV, audios de WhatsApp) que te manden; Jarvis los corta en frases y arma el paquete, y el entrenamiento se hace gratis en la nube (Google Colab), sin instalar nada. Si ya tenés una voz Piper bajada (.onnx), instalala directo.'),
     h('div', { class: 'fila' }, texto(nueva, 'nombre', () => {}, { placeholder: 'Nombre (por ejemplo, el tuyo o el de quien grabe)' }), crearBoton),
     campo('Pronunciación base', segmentado(nueva, 'espeak', [['es-419', 'Latinoamérica / Argentina'], ['es', 'España']], () => {}, { porDefecto: 'es-419' }),
       'Con qué reglas de pronunciación se entrena: "Latinoamérica" sirve para voces rioplatenses, mexicanas, etc. (la zeta y la ce suenan como ese); "España" suena la zeta y la ce como zeta castellana (ceceo de distinción). Se decide al crear la voz y no se cambia después.'),
     h('h2', {}, 'Tus voces'),
     filas.length ? h('div', { class: 'vp-lista' }, filas) : h('p', { class: 'ayuda' }, 'Todavía no creaste ninguna. Los nombres se pueden cambiar tocándolos.'),
-    h('div', { class: 'fila' }, importarBoton),
+    h('div', { class: 'fila' }, instalarBoton, importarBoton),
     h('p', { class: 'ayuda' }, 'Todo queda guardado en esta PC, en la carpeta "datos" de Jarvis (entrenar-voz y modelos-voz), y sobrevive a las actualizaciones. Para compartir una voz con un amigo o tener un respaldo, usá "Guardar la voz (zip)" y "Guardar respaldo de grabaciones (zip)": se abren acá con "Importar".'),
     propias.length ? h('h2', {}, 'Voces cargadas en Jarvis') : null,
     ...propias.map((x) => h('div', { class: 'vp-voz vp-voz-carga' },
@@ -560,10 +598,25 @@ function entrenar(p) {
   const v = (voces.voces || []).find((x) => x.id === `propia-${p.voz || ''}`);
   return h('section', { class: 'vp-entrenar' },
     h('h2', {}, 'Entrenar'),
-    h('p', { class: 'ayuda' }, 'Cuando tengas las frases, armá el set: Jarvis deja una carpeta con los audios, la lista de textos y un script. Después abrís entrenar.bat con doble clic y el entrenamiento corre en tu placa de video (hace falta WSL/Ubuntu, una sola vez: el archivo LEEME.txt lo explica).'),
-    campo('Cuánto entrenar', segmentado(vp, 'calidad', calidades, () => {}, { porDefecto: 'normal' }), 'Más épocas = voz más fina pero más horas. Para empezar, "Normal" y dejarlo de noche.'),
+    h('h3', {}, 'En la nube (recomendado)'),
+    h('p', { class: 'ayuda' }, 'Gratis y sin instalar nada: se entrena en Google Colab, en una placa de video de Google, con tu cuenta de Google. Jarvis arma el paquete y abre la página; después seguís los pasos del archivo "Cómo entrenar en la nube".'),
     h('div', { class: 'fila' },
       h('button', { type: 'button', class: 'boton principal', disabled: p.clips < 20, onclick: async () => {
+        try { vp.nube = await pedir('voces:nube', p.id); pintar(); } catch (e) { avisarGuardado(e.message); }
+      } }, 'Preparar para entrenar en la nube')),
+    vp.nube ? h('div', { class: 'vp-trabajo' }, h('b', {}, `Paquete listo: ${vp.nube.frases} frases, ${vp.nube.minutos} minutos.`),
+      h('ol', { class: 'pasos-nube' },
+        h('li', {}, 'Subí wavs.zip (te abrí la carpeta) a "Mi unidad" de Google Drive.'),
+        h('li', {}, 'En la página que se abrió: Entorno de ejecución → Cambiar tipo → GPU. Ejecutá las celdas en orden.'),
+        h('li', {}, 'En "Upload the transcript file" subí transcripcion.txt; idioma "Español (Latinoamericano)"; acción "finetune", calidad "medium".'),
+        h('li', {}, 'Cuando termine, exportala con el cuaderno exportador y bajá el .onnx y el .onnx.json juntos.'),
+        h('li', {}, 'Volvé acá y tocá "Cargar la voz entrenada".')),
+      h('div', { class: 'fila' }, boton('Abrir la página de entrenamiento', () => pedir('abrir:enlace', vp.nube.colab), 'chico'), boton('Abrir el exportador', () => pedir('abrir:enlace', vp.nube.exportar), 'chico'))) : null,
+    h('h3', {}, 'En esta PC'),
+    h('p', { class: 'ayuda' }, 'Solo si tenés placa NVIDIA y querés hacerlo sin internet: Jarvis deja un script, pero hace falta WSL/Ubuntu (el archivo LEEME.txt lo explica).'),
+    campo('Cuánto entrenar', segmentado(vp, 'calidad', calidades, () => {}, { porDefecto: 'normal' }), 'Más épocas = voz más fina pero más horas. Para empezar, "Normal" y dejarlo de noche.'),
+    h('div', { class: 'fila' },
+      h('button', { type: 'button', class: 'boton', disabled: p.clips < 20, onclick: async () => {
         try { vp.armado = await pedir('voces:armar', p.id, { calidad: vp.calidad }); await cargarVoz(); } catch (e) { avisarGuardado(e.message); }
       } }, 'Armar el set de entrenamiento'),
       p.armado ? boton('Abrir la carpeta', () => pedir('voces:abrirCarpeta', p.id).catch((e) => avisarGuardado(e.message)), 'chico') : null),
@@ -572,7 +625,7 @@ function entrenar(p) {
       h('p', {}, `Quedó en la carpeta del proyecto. Abrí entrenar.bat (doble clic) y esperá; entrena ${vp.armado.epocas} épocas.`),
       ...vp.armado.advertencias.map((a) => h('p', { class: 'nota mal' }, a))) : null,
     h('h3', {}, 'Cuando termine'),
-    h('p', { class: 'ayuda' }, 'El script deja voz.onnx y voz.onnx.json en la carpeta "resultado". Cargala acá y aparece en la lista de voces de arriba.'),
+    h('p', { class: 'ayuda' }, 'Elegí el .onnx que bajaste de la nube (con su .onnx.json al lado), o el que dejó el script en la carpeta "resultado". Aparece en la lista de voces de arriba.'),
     h('div', { class: 'fila' },
       boton(v ? 'Cargar de nuevo la voz entrenada' : 'Cargar la voz entrenada', async () => {
         try {
@@ -1983,7 +2036,7 @@ const secciones = {
     const fraseDePrueba = () => (cfg.usuario ? `Hola, ${cfg.usuario}. Así sueno con esta voz.` : 'Hola. Así sueno con esta voz.');
     const botonProbar = boton('Probar', async () => {
       if (fuenteActual || speechSynthesis.speaking) { detenerPrueba(); speechSynthesis.cancel(); botonProbar.textContent = 'Probar'; return; } // segundo click: corta
-      if (vozElegida === 'windows') {
+      if (vozBaseUI(vozElegida) === 'windows') {
         const frase = new SpeechSynthesisUtterance(fraseDePrueba());
         const es = speechSynthesis.getVoices().filter((v) => v.lang.toLowerCase().startsWith('es'));
         frase.voice = es.find((v) => /es-AR/i.test(v.lang)) || es.find((v) => /es-(MX|US|419)/i.test(v.lang)) || es[0] || null;
@@ -2006,7 +2059,10 @@ const secciones = {
         botonProbar.disabled = false;
       }
     }, 'chico');
-    const opcionesDeVoz = [...(voces.voces || []).map((v) => ({ valor: v.id, nombre: v.nombre })), { valor: 'windows', nombre: 'La voz de Windows (más robótica, no baja nada)' }];
+    const opcionesBase = [...(voces.voces || []).map((v) => ({ valor: v.id, nombre: v.nombre })), { valor: 'windows', nombre: 'La voz de Windows (más robótica, no baja nada)' }];
+    const nombreBase = (id) => ((opcionesBase.find((o) => o.valor === id) || {}).nombre || id).replace(/ \(.*$/, '');
+    const opcionesDeVoz = opcionesBase;
+    const personajes = cfg.habla.perfiles || [];
     const resultadoEscucha = h('span', { class: 'nota' });
     const botonEscucha = boton('Probar la escucha', async () => {
       botonEscucha.disabled = true;
@@ -2047,13 +2103,16 @@ const secciones = {
       h('h2', {}, 'Voz de Jarvis'),
       campo('Voz', [h('select', { onchange: (e) => {
         cfg.habla.voz = e.target.value; guardar();
-        const m = (voces.modelos || {})[`voz-${cfg.habla.voz}`];
-        if (m && !m.instalado && !m.bajando) pedir('modelos:bajar', `voz-${cfg.habla.voz}`).catch(() => {});
+        const m = (voces.modelos || {})[`voz-${vozBaseUI()}`];
+        if (m && !m.instalado && !m.bajando) pedir('modelos:bajar', `voz-${vozBaseUI()}`).catch(() => {});
         pintar();
-      } }, opcionesDeVoz.map((o) => h('option', { value: o.valor, selected: o.valor === vozElegida }, o.nombre))), botonProbar],
+      } },
+        personajes.length ? h('optgroup', { label: 'Tus personajes' }, personajes.map((p) => h('option', { value: `perfil-${p.id}`, selected: `perfil-${p.id}` === vozElegida }, `${p.nombre} (con ${nombreBase(p.base || 'claude')})`))) : null,
+        h('optgroup', { label: 'Voces' }, opcionesDeVoz.map((o) => h('option', { value: o.valor, selected: o.valor === vozElegida }, o.nombre)))), botonProbar, boton('Crear un personaje', nuevoPersonaje, 'chico')],
         'Las voces con nombre son neuronales y corren en esta PC. Dora y Alex (Kokoro) suenan más naturales, pero pesan 365 MB, tienen acento neutro (no argentino) y tardan un poco más en arrancar a hablar. Probalas y quedate con la que más te guste.'),
-      vozElegida !== 'windows' ? campo('Estado de la voz', estadoDeModelo(`voz-${vozElegida}`)) : null,
-      campo('Personalidad de esta voz', editorPersonalidad(vozElegida)),
+      vozBaseUI(vozElegida) !== 'windows' ? campo('Estado de la voz', estadoDeModelo(`voz-${vozBaseUI(vozElegida)}`)) : null,
+      perfilUI(vozElegida) ? [h('h2', {}, `Personaje: ${perfilUI(vozElegida).nombre}`), editorPersonaje(perfilUI(vozElegida), opcionesBase)]
+        : campo(`Personalidad de ${nombreBase(vozElegida)}`, editorPersonalidad(vozElegida), 'Para tener varias personalidades (por ejemplo, un paraguayo y un porteño) usá "Crear un personaje": cada uno guarda la suya.'),
       campo('Velocidad', deslizador(cfg.habla, 'velocidad', { min: 0.8, max: 1.4, step: 0.05, formato: (v) => `${Number(v).toFixed(2).replace('.', ',')}×`, porDefecto: 1 }, guardar)),
       campo('Volumen de Jarvis', deslizador(cfg, 'volumen', { min: 0.1, max: 1.5, step: 0.05, formato: (v) => `${Math.round(v * 100)} %`, porDefecto: 1 }, guardar),
         'Qué tan fuerte se escucha Jarvis en relación al resto de la PC.'),
@@ -3930,7 +3989,7 @@ async function cargarInicioPC() {
 }
 secciones.resumen = function resumen() {
   const m = voces.modelos || {};
-  const vozLista = ['oido', 'vad'].every((id) => !m[id] || m[id].instalado) && (cfg.habla.voz === 'windows' || !m[`voz-${cfg.habla.voz}`] || m[`voz-${cfg.habla.voz}`].instalado);
+  const vozLista = ['oido', 'vad'].every((id) => !m[id] || m[id].instalado) && (vozBaseUI() === 'windows' || !m[`voz-${vozBaseUI()}`] || m[`voz-${vozBaseUI()}`].instalado);
   const iaLista = Object.values(ia || {}).filter((x) => x && x.configurado).map((x) => x.nombre);
   const pasos = [
     ['Decile a Jarvis cómo te llamás', !!cfg.usuario, 'general'],
@@ -3983,7 +4042,7 @@ secciones.resumen = function resumen() {
 // Sistema → Servicios: cómo está cada parte (antes estaba en Inicio).
 secciones.servicios = function servicios() {
   const m = voces.modelos || {};
-  const vozLista = ['oido', 'vad'].every((id) => !m[id] || m[id].instalado) && (cfg.habla.voz === 'windows' || !m[`voz-${cfg.habla.voz}`] || m[`voz-${cfg.habla.voz}`].instalado);
+  const vozLista = ['oido', 'vad'].every((id) => !m[id] || m[id].instalado) && (vozBaseUI() === 'windows' || !m[`voz-${vozBaseUI()}`] || m[`voz-${vozBaseUI()}`].instalado);
   const bajando = Object.values(m).find((x) => x && x.bajando);
   const iaLista = Object.values(ia || {}).filter((x) => x && x.configurado).map((x) => x.nombre);
   const WA = { conectado: ['bien', 'Vinculado'], qr: ['aviso', 'Esperando el código QR'], conectando: ['aviso', 'Conectando…'], error: ['mal', 'Con error'] };
@@ -4242,7 +4301,7 @@ function armarMenu(enAjustes) {
 function pendientes() {
   const p = {};
   const m = voces.modelos || {};
-  const faltaVoz = ['oido', 'vad'].some((id) => m[id] && !m[id].instalado) || (cfg.habla.voz !== 'windows' && m[`voz-${cfg.habla.voz}`] && !m[`voz-${cfg.habla.voz}`].instalado);
+  const faltaVoz = ['oido', 'vad'].some((id) => m[id] && !m[id].instalado) || (vozBaseUI() !== 'windows' && m[`voz-${vozBaseUI()}`] && !m[`voz-${vozBaseUI()}`].instalado);
   if (faltaVoz || (voces.voz && voces.voz.error)) p.jarvis = 'Faltan los modelos de voz';
   else if (!Object.values(ia || {}).some((x) => x && x.configurado)) p.jarvis = 'Sin inteligencia configurada';
   if (whatsapp.fase === 'error') p.cuentas = 'WhatsApp con error';

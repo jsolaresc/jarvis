@@ -126,7 +126,7 @@ function publicarEstado() {
 // ---------- Modelos de voz locales (se bajan una sola vez) ----------
 // Lo mínimo para escuchar y contestar hablando: el detector de voz, el modelo de escucha y la voz elegida.
 function esenciales() {
-  const voz = modelos.idDeVoz(leerConfig().habla.voz);
+  const voz = modelos.idDeVoz(require('./config').vozBase(leerConfig()));
   return ['vad', 'oido', ...(voz ? [voz] : [])];
 }
 function resumenDescarga() {
@@ -1098,6 +1098,20 @@ manejar('voces:guardarGuion', async (id) => {
   return destino;
 });
 manejar('voces:armar', (id, opciones) => vocesprop.armar(id, opciones || {}));
+manejar('voces:nube', async (id) => {
+  const r = vocesprop.paqueteNube(id);
+  shell.showItemInFolder(path.join(r.carpeta, 'wavs.zip'));
+  shell.openExternal(r.colab);
+  return r;
+});
+// Cualquier voz Piper bajada (de la nube, de Hugging Face…): .onnx con su .onnx.json al lado. Queda como voz propia.
+manejar('voces:instalarArchivo', async () => {
+  const r = await dialog.showOpenDialog(ajustes && !ajustes.isDestroyed() ? ajustes : undefined, { title: 'Elegí el archivo .onnx de la voz (con su .onnx.json al lado)', properties: ['openFile'], filters: [{ name: 'Voz Piper', extensions: ['onnx'] }] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const v = vocesprop.instalarVoz(null, { onnx: r.filePaths[0] });
+  if (ajustes && !ajustes.isDestroyed()) ajustes.webContents.send('modelos', { modelos: modelos.estado(), voces: modelos.voces(), voz: oido.diagnostico() });
+  return v;
+});
 manejar('voces:abrirCarpeta', async (id) => { const d = path.join(vocesprop.dirDe(id), 'entrenamiento'); fs.mkdirSync(d, { recursive: true }); const e = await shell.openPath(d); if (e) throw new Error(`No pude abrir la carpeta: ${e}`); });
 manejar('voces:cargarVoz', async (id) => {
   const resultado = path.join(vocesprop.dirDe(id), 'entrenamiento', 'resultado', 'voz.onnx');

@@ -308,10 +308,54 @@ function archivoDeClip(id, clipId) {
 const EPOCAS = { rapido: 600, normal: 1200, completo: 2000 };
 const limpiarCsv = (t) => String(t).replace(/[|\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
 
+// Entrenar en la nube (Google Colab, gratis, sin instalar nada en la PC): un zip con los audios numerados (1.wav, 2.wav…) y
+// la transcripción "wavs/1.wav|texto", que es lo que pide el cuaderno de entrenamiento de Piper de Mateo Cedillo
+// (rmcpantoja/piper, notebooks/piper_multilingual_training_notebook.ipynb). El resultado (.onnx + .onnx.json) se carga igual
+// que una voz entrenada en la PC.
+const COLAB_ENTRENAR = 'https://colab.research.google.com/github/rmcpantoja/piper/blob/master/notebooks/piper_multilingual_training_notebook.ipynb';
+const COLAB_EXPORTAR = 'https://colab.research.google.com/github/rmcpantoja/piper/blob/master/notebooks/piper_model_exporter.ipynb';
+function frasesBuenas(id) {
+  const cs = leer(archivoClips(id), []);
+  return { cs, buenos: cs.filter((c) => c.texto && c.segundos >= MIN_FRASE && c.segundos <= MAX_FRASE && fs.existsSync(path.join(dirDe(id), 'clips', c.archivo))) };
+}
+function paqueteNube(id) {
+  const p = exigir(id);
+  const { buenos } = frasesBuenas(id);
+  if (buenos.length < 20) throw new Error(`Hacen falta al menos 20 frases buenas (hoy hay ${buenos.length}). Con 120 ya se puede probar y con unas 350 sale bien.`);
+  const salida = path.join(dirDe(id), 'entrenamiento', 'nube');
+  fs.rmSync(salida, { recursive: true, force: true });
+  fs.mkdirSync(salida, { recursive: true });
+  const { escribirZip } = require('./zip');
+  escribirZip(path.join(salida, 'wavs.zip'), buenos.map((c, i) => ({ nombre: `${i + 1}.wav`, ruta: path.join(dirDe(id), 'clips', c.archivo) })));
+  fs.writeFileSync(path.join(salida, 'transcripcion.txt'), `${buenos.map((c, i) => `wavs/${i + 1}.wav|${limpiarCsv(c.texto)}`).join('\n')}\n`, 'utf8'); // UTF-8 sin BOM
+  const segundos = buenos.reduce((n, c) => n + c.segundos, 0);
+  const pasos = [
+    `Voz "${p.nombre}": ${buenos.length} frases, ${Math.round(segundos / 6) / 10} minutos de audio.`,
+    '',
+    'Entrenar en la nube (Google Colab, gratis). No hay que instalar nada: corre en una placa de video de Google.',
+    '',
+    '1. Subí "wavs.zip" a tu Google Drive, en "Mi unidad" (la raíz).',
+    `2. Abrí el cuaderno de entrenamiento: ${COLAB_ENTRENAR}`,
+    '   Arriba: Entorno de ejecución → Cambiar tipo de entorno de ejecución → GPU (T4). Aceptá conectar Google Drive cuando lo pida.',
+    '3. Ejecutá las celdas en orden (el botón ▶ de cada una):',
+    '   - "1. Extract dataset": dejá la ruta /content/drive/MyDrive/wavs.zip.',
+    '   - "2. Upload the transcript file": subí "transcripcion.txt" (esta carpeta). No uses la transcripción automática: la tuya es mejor.',
+    '   - "3. Preprocess dataset": idioma "Español (Latinoamericano)" y un nombre para la voz.',
+    '   - "4. Settings": acción "finetune" (parte de una voz en español ya entrenada) y calidad "medium".',
+    '   - "6. Train": dejalo correr. Con unas 300 frases, de 2 a 4 horas. Colab gratis corta cerca de las 4 horas: lo hecho queda en tu Drive y se sigue con "Continue training".',
+    `4. Cuando suene bien, exportala con este otro cuaderno: ${COLAB_EXPORTAR}`,
+    '   Te deja dos archivos: <nombre>.onnx y <nombre>.onnx.json. Bajalos juntos a la misma carpeta.',
+    '5. En Jarvis: Voz → esta voz → "Cargar la voz entrenada" y elegí el .onnx.',
+    '',
+    'Los cuadernos son de la comunidad de Piper (están en inglés y pueden cambiar un poco los nombres de las celdas).',
+  ];
+  fs.writeFileSync(path.join(salida, 'Cómo entrenar en la nube.txt'), pasos.join('\r\n'), 'utf8');
+  return { carpeta: salida, frases: buenos.length, minutos: Math.round(segundos / 6) / 10, colab: COLAB_ENTRENAR, exportar: COLAB_EXPORTAR };
+}
+
 function armar(id, { calidad = 'normal' } = {}) {
   const p = exigir(id);
-  const cs = leer(archivoClips(id), []);
-  const buenos = cs.filter((c) => c.texto && c.segundos >= MIN_FRASE && c.segundos <= MAX_FRASE && fs.existsSync(path.join(dirDe(id), 'clips', c.archivo)));
+  const { cs, buenos } = frasesBuenas(id);
   const sinTexto = cs.length - buenos.length;
   if (buenos.length < 20) throw new Error(`Hacen falta al menos 20 frases buenas (hoy hay ${buenos.length}). Con 120 ya se puede probar y con unas 350 sale bien.`);
   const salida = path.join(dirDe(id), 'entrenamiento');
@@ -637,7 +681,7 @@ function importarPaquete(ruta) {
 module.exports = {
   RAIZ, NIVELES, ESPEAK, configurar, trabajoActual,
   guion, guionParaEnviar, listar, crear, borrar, renombrar, proyecto, resumen,
-  agregarGrabacion, importarAudios, cambiarTexto, quitarClip, archivoDeClip, armar,
+  agregarGrabacion, importarAudios, cambiarTexto, quitarClip, archivoDeClip, armar, paqueteNube, COLAB_ENTRENAR,
   instalarVoz, quitarVoz, renombrarVoz, exportarVoz, exportarProyecto, importarPaquete, carpetaDeEspeak, dirDe, ESPEAKS,
   _pruebas: { parsearSilencios, trozosDe, buscarEnGuion, parecido, normalizar, tokensDe, entradaMeta, metadatosPiper, scriptSh, scriptBat, nivelDe },
 };

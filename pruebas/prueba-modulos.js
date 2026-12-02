@@ -9,7 +9,7 @@ const path = require('path');
 const assert = require('assert');
 
 process.env.JARVIS_DATOS = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-prueba-'));
-process.env.JARVIS_MODELOS_URL = 'http://127.0.0.1:47960';
+process.env.JARVIS_MODELOS_URL = 'http://127.0.0.1:47989';
 // Los servicios de internet (clima, búsqueda) también se reemplazan por uno de mentira.
 process.env.JARVIS_URL_GEO = 'http://127.0.0.1:47963/geo';
 process.env.JARVIS_URL_CLIMA = 'http://127.0.0.1:47963/clima';
@@ -601,7 +601,7 @@ prueba('los modelos de voz se bajan una sola vez, siguen donde quedaron si se co
     res.writeHead(desde ? 206 : 200, { 'Content-Length': resto.length });
     if (cortar) { cortar = false; res.write(resto.subarray(0, 100)); setTimeout(() => res.destroy(), 30); } else res.end(resto);
   });
-  await new Promise((ok) => s.listen(47960, '127.0.0.1', ok));
+  await new Promise((ok) => s.listen(47989, '127.0.0.1', ok));
   const m = modelos.CATALOGO.oido;
   const guardado = { ...m };
   Object.assign(m, { carpeta: 'modelo-de-prueba', necesita: ['tokens.txt', 'sub/a.bin'] });
@@ -1404,7 +1404,7 @@ prueba('Google Calendar: se lee el enlace iCal, se cuenta la agenda y se avisa a
   const ahora = new Date();
   const en = (min) => new Date(ahora.getTime() + min * 60000);
   const manana = new Date(ahora.getTime() + 24 * 3600 * 1000);
-  const diaManana = f(manana).slice(0, 8);
+  const diaManana = `${manana.getFullYear()}${String(manana.getMonth() + 1).padStart(2, '0')}${String(manana.getDate()).padStart(2, '0')}`; // el día local (en UTC, de noche, ya es pasado mañana)
   const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//prueba//ES',
     'BEGIN:VEVENT', 'UID:uno@prueba', `DTSTART:${f(en(8))}`, `DTEND:${f(en(68))}`, 'SUMMARY:Reunión con Eva', 'LOCATION:Oficina', 'END:VEVENT',
     'BEGIN:VEVENT', 'UID:dos@prueba', `DTSTART:${f(new Date(ahora.getTime() - 21 * 24 * 3600 * 1000 + 120 * 60000))}`, `DTEND:${f(new Date(ahora.getTime() - 21 * 24 * 3600 * 1000 + 150 * 60000))}`, 'RRULE:FREQ=WEEKLY', 'SUMMARY:Clase de inglés', 'END:VEVENT',
@@ -3299,6 +3299,20 @@ prueba('estado de la PC: cada medida se lee en % o en GB, y un widget viejo mues
   assert.strictEqual(MEDIDAS.temp.hay({ gpu: { temp: null } }), false);
   assert.deepStrictEqual(verDe({ tipo: 'pc', alto: 2 }), { cpu: true, ram: true, temp: true, jarvis: true });
   assert.match(lineaSvg([1, 50, 100]), /<polyline/);
+});
+
+prueba('personajes: cada uno suena con su voz base y guarda su propia personalidad', () => {
+  const { perfilDe, vozBase, personalidadDe } = require('../src/main/config');
+  const c = { habla: { voz: 'perfil-py', personalidades: { daniela: 'porteña' }, perfiles: [{ id: 'py', nombre: 'El paraguayo', base: 'dave', personalidad: 'Decime Señor Joaquín y soltá algo en guaraní.' }] } };
+  assert.strictEqual(perfilDe(c).nombre, 'El paraguayo');
+  assert.strictEqual(vozBase(c), 'dave');
+  assert.match(personalidadDe(c), /guaraní/);
+  // Cambiar a otra voz y volver no pierde nada: la personalidad vive adentro del personaje.
+  c.habla.voz = 'daniela';
+  assert.strictEqual(vozBase(c), 'daniela'); assert.strictEqual(personalidadDe(c), 'porteña');
+  c.habla.voz = 'perfil-py';
+  assert.match(personalidadDe(c), /Señor Joaquín/);
+  assert.strictEqual(vozBase({ habla: { voz: 'perfil-borrado', perfiles: [] } }), 'perfil-borrado');
 });
 
 prueba('el notch sabe dibujar todos los widgets que se pueden agregar', () => {
