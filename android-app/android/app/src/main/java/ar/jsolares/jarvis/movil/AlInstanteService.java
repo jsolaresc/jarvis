@@ -134,6 +134,11 @@ public class AlInstanteService extends Service {
     }
 
     private void mostrar(JSONObject ev) {
+        if (ev != null && "buscar".equals(ev.optString("tipo"))) { // encontrar el teléfono
+            JSONObject d = ev.optJSONObject("dato");
+            if (d != null && "parar".equals(d.optString("accion"))) Sonar.parar(this, false); else Sonar.empezar(this);
+            return;
+        }
         if (ev == null || !"aviso".equals(ev.optString("tipo"))) return;
         JSONObject d = ev.optJSONObject("dato");
         if (d == null) return;

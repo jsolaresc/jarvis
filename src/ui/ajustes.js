@@ -3473,6 +3473,9 @@ const secciones = {
         h('span', { class: 'cel-icono', html: icono('celular', 20) }),
         h('div', {}, h('input', { type: 'text', value: d.nombre, 'aria-label': 'Nombre del celular', onchange: async (ev) => { try { await pedir('celular:renombrar', { id: d.id, nombre: ev.target.value }); avisarGuardado(); } catch (x) { avisarGuardado(x.message); } } }),
           h('p', { class: 'ayuda' }, `Vinculado el ${fecha(d.creado)} · último uso ${hace(d.ultimo)}`)),
+        boton('Hacer sonar', async () => {
+          try { avisarGuardado(await pedir('telefono:buscar', 'empezar')); } catch (x) { avisarGuardado(x.message); }
+        }, 'chico'),
         boton('Desvincular', async () => {
           if (!await confirmar({ titulo: `¿Desvincular "${d.nombre}"?`, texto: 'Ese celular deja de poder usar Jarvis al instante. Para volver a usarlo hay que vincularlo de nuevo con un código.', si: 'Desvincular', peligro: true })) return;
           try { await pedir('celular:revocar', d.id); } catch (x) { avisarGuardado(x.message); } cargarCelular(false);

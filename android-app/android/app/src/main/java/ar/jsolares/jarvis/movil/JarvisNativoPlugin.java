@@ -176,6 +176,14 @@ public class JarvisNativoPlugin extends Plugin {
         return true;
     }
 
+    /** Encontrar el teléfono con la app abierta (o "Probar" en Ajustes): accion = empezar | parar. */
+    @PluginMethod
+    public void sonar(PluginCall call) {
+        if ("parar".equals(call.getString("accion", "empezar"))) Sonar.parar(getContext(), Boolean.TRUE.equals(call.getBoolean("avisar", false)));
+        else Sonar.empezar(getContext());
+        JSObject r = new JSObject(); r.put("sonando", Sonar.sonando()); call.resolve(r);
+    }
+
     @PluginMethod
     public void salir(PluginCall call) {
         if (getActivity() != null) getActivity().moveTaskToBack(true);

@@ -39,6 +39,7 @@ const VERSION = (() => { try { return require('../../package.json').version; } c
 
 // Lo que hace de verdad cada pedido lo pone main.js (así este módulo se prueba solo, con funciones de mentira).
 const puente = {
+  encontrado: () => {}, // (nombre) el celular avisó que lo encontraron
   texto: async () => ({ texto: '' }), // (texto, { id }) -> { texto, espera }
   accion: async () => 'Listo.', // (pedido, { id }) -> texto
   estado: () => ({}), // lo que la app muestra arriba (modo, rutinas, clips, contactos…)
@@ -183,6 +184,17 @@ function publicar(tipo, dato) {
   for (const listo of [...esperando]) listo();
 }
 function novedadesDesde(n) { return eventos.filter((e) => e.n > n); }
+// Quién está escuchando ahora (la app abierta, o su servicio "Avisos al instante"): para saber si un celular puede sonar.
+const atentos = new Map(); // id → { nombre, abierta: n.º de esperas abiertas, visto }
+function atentosAhora() {
+  const ahora = Date.now();
+  return [...atentos.values()].filter((a) => a.abierta > 0 || ahora - a.visto < 45000).map((a) => a.nombre);
+}
+// "Encontrar el teléfono": suena como alarma (aunque esté en silencio o vibración) hasta que lo encuentres.
+function buscarTelefono(accion = 'empezar') {
+  publicar('buscar', { accion: accion === 'parar' ? 'parar' : 'empezar', id: `b${Date.now().toString(36)}` });
+  return { atentos: atentosAhora() };
+}
 
 // ---------- Archivos que la app puede ver (clips): enlaces de un solo dueño y con vencimiento ----------
 const enlaces = new Map(); // código -> { archivo, id, vence }
@@ -384,13 +396,16 @@ async function atender(req, res, { casa = false } = {}) {
     // Lo que toca archivos (ver la lista, bajar, subir, mandar) se marca mientras dura, para que la PC lo muestre.
     if (ruta.startsWith('/api/pc-archivos') || (ruta === '/api/archivos' && metodo === 'GET') || ruta === '/api/subir' || ruta === '/api/archivos/enviar' || ruta === '/api/clips/enviar') res.once('close', puente.acceso('archivos', yo.nombre, res));
 
+    if (ruta === '/api/telefono/encontrado' && metodo === 'POST') { publicar('buscar', { accion: 'parar', id: `b${Date.now().toString(36)}` }); puente.encontrado(yo.nombre); json(res, 200, { ok: true }); return; }
     if (ruta === '/api/estado' && metodo === 'GET') { json(res, 200, { ...puente.estado(), yo: { id: yo.id, nombre: yo.nombre }, novedad: numero }); return; }
     if (ruta === '/api/novedades' && metodo === 'GET') {
       const desde = Number(url.searchParams.get('desde')) || 0;
       const ya = novedadesDesde(desde);
       if (ya.length || desde > numero) { json(res, 200, { hasta: numero, eventos: ya }); return; }
+      const at = atentos.get(yo.id) || { nombre: yo.nombre, abierta: 0, visto: 0 };
+      atentos.set(yo.id, at); at.nombre = yo.nombre; at.abierta++; at.visto = Date.now();
       await new Promise((listo) => {
-        const fin = () => { esperando.delete(fin); clearTimeout(reloj); listo(); };
+        const fin = () => { if (esperando.has(fin)) { at.abierta = Math.max(0, at.abierta - 1); at.visto = Date.now(); } esperando.delete(fin); clearTimeout(reloj); listo(); };
         const reloj = setTimeout(fin, 25000);
         esperando.add(fin);
         req.on('close', fin);
@@ -744,7 +759,7 @@ async function despublicarDeTailscale(httpsPuerto = 443) {
 }
 
 module.exports = {
-  configurar, iniciar, detener, puerto, publicar, iniciarCasa, detenerCasa, puertoCasa, ipsCasa, idPC, PUERTO_CASA,
+  configurar, iniciar, detener, puerto, publicar, buscarTelefono, atentosAhora, iniciarCasa, detenerCasa, puertoCasa, ipsCasa, idPC, PUERTO_CASA,
   nuevoCodigo, cancelarCodigo, codigoVigente, vincular, revocar, renombrar, dispositivos: publicos,
   estadoTailscale, publicarEnTailscale, despublicarDeTailscale, comandoServe,
   limpiarTemporales, TEMP_DESCARGAS, TEMP_SUBIDAS, _nombreSubido: nombreSubido, _anfitrionValido: anfitrionValido, _anfitrionCasa: anfitrionCasa, _esPrivada: esPrivada, _hashDe: hashDe, PUERTO,

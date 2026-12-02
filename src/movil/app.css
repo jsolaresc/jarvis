@@ -695,3 +695,9 @@ video { background: #000; }
 .eb-agregar .eb-ic { width: 32px; height: 32px; }
 
 .arch-descargar { display: flex; align-items: center; gap: 10px; width: 100%; margin: 10px 0 4px; padding: 12px 14px; border: 1px dashed color-mix(in srgb, var(--ojo) 45%, transparent); border-radius: 14px; background: transparent; color: var(--ojo); font-weight: 600; }
+
+.buscar-tel { z-index: 120; text-align: center; }
+.buscar-tel .ic { color: var(--ojo); animation: latido 0.9s ease-in-out infinite; }
+.buscar-tel b { font-size: 26px; }
+@keyframes latido { 50% { transform: scale(1.15); } }
+@media (prefers-reduced-motion: reduce) { .buscar-tel .ic { animation: none; } }

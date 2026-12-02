@@ -8,6 +8,13 @@ import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.PluginHandle;
 
 public class MainActivity extends BridgeActivity {
+    // Abrir la app mientras suena "encontrar el teléfono" = lo encontraste.
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (Sonar.sonando()) Sonar.parar(this, true);
+    }
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
         // Lo propio de Jarvis (red de casa, compartir, archivos, avisos) va antes de que arranque la app.

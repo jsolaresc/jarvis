@@ -2892,6 +2892,32 @@ async function cambiarVigilancia(activo, sensibilidad) {
   pintarVigilar(); pintarAjustesSiHace();
 }
 
+// ---------- Encontrar el teléfono: la PC pide que suene (como alarma, aunque esté en silencio) hasta tocar "Lo encontré" ----------
+let tapaBuscar = null; let pitidoWeb = null;
+async function buscarTelefono(accion) {
+  if (accion === 'parar') { cerrarBuscar(false); return; }
+  if (tapaBuscar) return;
+  if (NATIVO) { try { await nativo.sonar({ accion: 'empezar' }); } catch {} }
+  else pitidoWeb = pitar(); // en el navegador no se puede saltar el silencio: suena con lo que deje el volumen
+  tapaBuscar = h('div', { class: 'bloqueo buscar-tel', role: 'alertdialog', 'aria-label': 'Encontrar el teléfono' },
+    h('span', { class: 'ic', html: svg('parlante', 44) }), h('b', {}, '¡Acá estoy!'), h('span', {}, 'Jarvis te ayudó a encontrar el celular.'),
+    h('button', { type: 'button', class: 'principal', onclick: () => cerrarBuscar(true) }, 'Lo encontré'));
+  document.body.append(tapaBuscar);
+}
+function cerrarBuscar(avisar) {
+  if (NATIVO) nativo.sonar({ accion: 'parar', avisar }).catch(() => {});
+  if (pitidoWeb) { pitidoWeb(); pitidoWeb = null; }
+  if (tapaBuscar) { tapaBuscar.remove(); tapaBuscar = null; }
+  if (avisar && !NATIVO) api('/api/telefono/encontrado', { metodo: 'POST', cuerpo: {} }).catch(() => {});
+}
+function pitar() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const reloj = setInterval(() => { const o = ctx.createOscillator(); const g = ctx.createGain(); o.frequency.value = 1320; g.gain.value = 0.4; o.connect(g); g.connect(ctx.destination); o.start(); o.stop(ctx.currentTime + 0.35); if (navigator.vibrate) navigator.vibrate(300); }, 700);
+    return () => { clearInterval(reloj); ctx.close().catch(() => {}); };
+  } catch { return null; }
+}
+
 // ---------- Novedades al instante con la app abierta (en la app de Android, cerrada también: lo hace su servicio) ----------
 let novedadDesde = 0; let escuchandoNovedades = false;
 async function escucharNovedades() {
@@ -2904,6 +2930,7 @@ async function escucharNovedades() {
       const primera = !novedadDesde;
       novedadDesde = r.hasta || novedadDesde;
       if (primera) continue; // lo viejo ya pasó
+      for (const ev of r.eventos || []) if (ev.tipo === 'buscar' && ev.dato) buscarTelefono(ev.dato.accion);
       for (const ev of r.eventos || []) if (ev.tipo === 'aviso' && ev.dato) aviso(`${ev.dato.titulo}: ${ev.dato.texto}`, { ms: 9000, ...(ev.dato.tipo === 'movimiento' ? { accion: { texto: 'Ver', hacer: () => abrirCamara() } } : {}) });
     }
   } finally { escuchandoNovedades = false; }
@@ -3076,7 +3103,7 @@ const INFOS = {
   escritorio: ['Gestos', ['Touchpad: deslizá para mover el cursor y tocá para hacer clic.', 'Tocar: el clic va donde tocás; deslizá para arrastrar.', 'Pellizcá para hacer zoom; el zoom sigue al cursor.', 'Dos dedos: desplazar. Tocar con dos dedos: clic derecho.']],
   rutinas: ['Rutinas', ['Una rutina es una lista de pasos que hace la PC: abrir programas, mandar mensajes, cambiar el audio…', 'Tocá "Hacer" para hacerla ahora, o la rutina para cambiarla.', 'Pueden hacerse solas: a una hora, al abrir un juego o al llegar a casa.']],
   afuera: ['Desde afuera', ['Fuera de casa, el celular llega a la PC por su dirección pública.', 'La aprende solo: abrí la app una vez en casa, con "Desde afuera" prendido en la PC (Ajustes → Celular).']],
-  instante: ['Avisos al instante', ['Movimiento en la cámara, rutinas que se hicieron solas y otros avisos de la PC, en el momento, aunque la app esté cerrada.', 'Android pide una notificación fija chiquita para seguir conectado. Gasta un poco más de batería.']],
+  instante: ['Avisos al instante', ['Movimiento en la cámara, rutinas que se hicieron solas y otros avisos de la PC, en el momento, aunque la app esté cerrada.', 'También hace falta para encontrar el celular: decile a Jarvis en la PC "¿dónde está mi celular?" y suena como alarma, aunque esté en silencio.', 'Android pide una notificación fija chiquita para seguir conectado. Gasta un poco más de batería.']],
   huella: ['Huella', ['Usa la huella, la cara o el bloqueo de pantalla del celular.', 'Se pide al abrir y si la app estuvo más de 2 minutos cerrada.']],
   vigilar: ['Alarma de movimiento', ['Con la alarma prendida, la PC mira la webcam aunque no estés mirando vos.', 'Si algo se mueve, te avisa al celular y graba hasta que se calme.', 'La grabación queda en Archivos → Jarvis.']],
   privacidad: ['Privacidad', ['Jarvis habla solo con tu PC: nada pasa por servidores de terceros.', 'Desde afuera usa tu propia dirección de Tailscale.']],

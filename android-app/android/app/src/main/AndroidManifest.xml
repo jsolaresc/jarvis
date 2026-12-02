@@ -60,6 +60,9 @@
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Avisos en el momento desde la PC del usuario (cámara de seguridad y rutinas)" />
         </service>
 
+        <!-- Encontrar el teléfono: "Lo encontré" en la notificación. -->
+        <receiver android:name=".Sonar$Receptor" android:exported="false" />
+
         <!-- Widget de la pantalla de inicio. -->
         <receiver android:name=".JarvisWidget" android:exported="false" android:label="Jarvis">
             <intent-filter>
@@ -90,6 +93,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
 </manifest>

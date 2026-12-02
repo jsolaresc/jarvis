@@ -452,6 +452,19 @@ function resolver(dicho, { programas = [] } = {}) {
     return { pasos: [{ tipo: 'audio_whatsapp', contacto: comoSeDijo(dicho, m.groups.c), ...(segundos ? { segundos } : {}) }] };
   }
 
+  // Chistes.
+  if (/^(?:activa|activar|prende|prender|pone|poner|habilita|habilitar)(?: el)? (?:modo )?humor negro$|^modo humor negro$/.test(t)) return { pasos: [{ tipo: 'chiste_modo', activo: true }] };
+  if (/^(?:desactiva|desactivar|apaga|apagar|saca|sacar|deshabilita)(?: el)? (?:modo )?humor negro$|^basta de humor negro$/.test(t)) return { pasos: [{ tipo: 'chiste_modo', activo: false }] };
+  m = /^(?:anota|anotate|guarda|guardate|aprende|aprendete|sumá|suma|agrega|agregá)(?: este| estos| un| unos| otro)? chistes?:? (.{8,})$/s.exec(t);
+  if (m) return { pasos: [{ tipo: 'chiste_anotar', texto: String(dicho).replace(/^[\s\S]*?chistes?\s*:?\s*/i, '').trim() || comoSeDijo(dicho, m[1]) }] }; // tal cual (puntuación y renglones)
+  m = /^(?:(?:contame|decime|tirame|contate|deci|conta|tira|hace|haceme|sabes|te sabes|tenes|queres contarme)(?: algun| un| otro| uno)? chistes?|otro chiste|un chiste|chiste)(?: (?:de humor )?(negro|negros|fuerte|zarpado|grave|picante))?$/.exec(t);
+  if (m) return { pasos: [{ tipo: 'chiste', ...(m[1] ? { fuerte: true } : {}) }] };
+
+  // Encontrar el celular: suena como alarma hasta que lo encuentres ("¿dónde está mi celular?", "hacé sonar el teléfono", "¿y mi celu?").
+  const TEL = '(?:celular|celu|telefono|movil|cel)';
+  if (new RegExp(`^(?:ya )?(?:lo |la )?(?:encontre|aparecio)(?: el ${TEL}| mi ${TEL})?(?: ya)?$|^(?:para|pará|apaga|apagá|frena|corta|silencia)(?: la alarma del| el sonido del| de sonar el| el)? ${TEL}$`).test(t)) return { pasos: [{ tipo: 'buscar_telefono', accion: 'parar' }] };
+  if (new RegExp(`^(?:(?:che |y )?(?:donde|adonde) (?:esta|estara|deje|meti|puse|quedo|carajo esta)(?: el| mi)? ${TEL}|(?:y )?(?:el|mi) ${TEL}|(?:hace|haceme|hacé|podes hacer|podrias hacer) sonar (?:el|mi) ${TEL}|(?:busca|buscame|encontra|encontrame|ubica|ubicame) (?:el|mi) ${TEL}|no (?:encuentro|se donde (?:esta|deje)) (?:el|mi) ${TEL}|perdi (?:el|mi) ${TEL}|(?:llama|llamame) (?:al|a mi) ${TEL})$`).test(t)) return { pasos: [{ tipo: 'buscar_telefono', accion: 'empezar' }] };
+
   // Música.
   if (/^(pausa|pausar|pausala|pausame|para|parar|frena|frenar|detene|detener)( la| el)?( musica| cancion| tema)?$/.test(t) && t !== 'para') return { pasos: [{ tipo: 'musica_control', accion: 'pausar' }], respuesta: 'Pausado.' };
   if (/^(segui|seguir|sigue|reanuda|reanudar|continua|continuar|play|dale play)( con)?( la| el)?( musica| cancion| tema)?$/.test(t)) return { pasos: [{ tipo: 'musica_control', accion: 'reanudar' }], respuesta: 'Sigo.' };

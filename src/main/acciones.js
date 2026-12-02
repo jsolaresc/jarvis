@@ -203,6 +203,16 @@ async function hacer(paso, contexto) {
     case 'evento': return calendario.crearEvento(paso);
     case 'clip': return pasoClip(paso);
     case 'musica_control': return musica.controlar(paso.accion);
+    case 'chiste_modo': return require('./chistes').modo(paso.activo) ? 'Listo. Después no te quejes.' : 'Listo, vuelvo a ser un caballero.';
+    case 'chiste_anotar': { const r = require('./chistes').anotar(paso.texto); return r.nuevos ? `Anotado${r.nuevos > 1 ? `s ${r.nuevos}` : ''}. Ya tengo ${r.total}.` : 'Ese ya lo tenía.'; }
+    case 'chiste': return require('./chistes').contar((m) => require('./pensar').preguntar(m), { fuerte: paso.fuerte ? true : null });
+    case 'buscar_telefono': {
+      const celular = require('./celular');
+      if (paso.accion === 'parar') { celular.buscarTelefono('parar'); return 'Listo, lo dejo de hacer sonar.'; }
+      const { atentos } = celular.buscarTelefono('empezar');
+      if (!atentos.length) return 'No lo puedo hacer sonar: el celular no está conectado ahora. En la app de Jarvis, prendé "Avisos al instante" (Ajustes) para que pueda encontrarlo aunque la app esté cerrada.';
+      return 'Lo hago sonar. Cuando lo encuentres, tocá "Lo encontré".';
+    }
     default: throw new Error(`Tipo de paso desconocido: ${paso.tipo}`);
   }
 }

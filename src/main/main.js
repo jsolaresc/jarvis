@@ -1097,6 +1097,9 @@ manejar('voces:guardarGuion', async (id) => {
   shell.showItemInFolder(destino);
   return destino;
 });
+// Encontrar el teléfono: cuando el celular avisa que lo encontraron.
+celular.configurar({ encontrado: (nombre) => { try { notch.webContents.send('decir', { texto: `¡${nombre || 'El celular'} apareció!` }); } catch {} historial.anotar(`Encontraste ${nombre || 'el celular'}.`); } });
+manejar('telefono:buscar', (accion) => acciones.ejecutarPaso({ tipo: 'buscar_telefono', accion: accion === 'parar' ? 'parar' : 'empezar' }, { porVoz: false }));
 manejar('voces:armar', (id, opciones) => vocesprop.armar(id, opciones || {}));
 manejar('voces:nube', async (id) => {
   const r = vocesprop.paqueteNube(id);

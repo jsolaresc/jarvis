@@ -516,7 +516,7 @@ prueba('un comando directo no gasta ni un pedido a ningún modelo, y sin modelos
     assert.strictEqual((await cerebro.decidir('modo juego', { historial: [] })).texto, 'Modo juego activado.', 'dice lo que la rutina mandaba a decir');
     assert.strictEqual((await cerebro.decidir('chau', { historial: [] })).terminar, true);
     usarIA({});
-    assert.match((await cerebro.decidir('contame un chiste', { historial: [] })).texto, /configurar un modelo gratuito/);
+    assert.match((await cerebro.decidir('explicame la teoría de la relatividad', { historial: [] })).texto, /configurar un modelo gratuito/);
   } finally { await groq.cerrar(); }
 });
 
@@ -3299,6 +3299,25 @@ prueba('estado de la PC: cada medida se lee en % o en GB, y un widget viejo mues
   assert.strictEqual(MEDIDAS.temp.hay({ gpu: { temp: null } }), false);
   assert.deepStrictEqual(verDe({ tipo: 'pc', alto: 2 }), { cpu: true, ram: true, temp: true, jarvis: true });
   assert.match(lineaSvg([1, 50, 100]), /<polyline/);
+});
+
+prueba('encontrar el teléfono: la frase, el evento al celular y qué pasa si no está conectado', async () => {
+  const comandos = require('../src/main/comandos');
+  for (const f of ['¿Dónde está mi celular?', 'hacé sonar mi teléfono', '¿dónde dejé el celu?', '¿Y mi celular?', 'no encuentro el teléfono']) assert.deepStrictEqual(comandos.resolver(f).pasos, [{ tipo: 'buscar_telefono', accion: 'empezar' }], f);
+  assert.deepStrictEqual(comandos.resolver('ya lo encontré').pasos, [{ tipo: 'buscar_telefono', accion: 'parar' }]);
+  assert.strictEqual(comandos.resolver('¿dónde está la tele?'), null);
+  const acciones = require('../src/main/acciones');
+  assert.match(await acciones.ejecutarPaso({ tipo: 'buscar_telefono', accion: 'empezar' }), /Avisos al instante/, 'sin celular escuchando, dice qué prender');
+});
+
+prueba('charla: se anotan, se cuentan y, si el modelo no puede, sale uno anotado', async () => {
+  const ch = require('../src/main/chistes');
+  const r = ch.anotar('Uno de prueba que es bastante largo.\nOtro de prueba, también largo.');
+  assert.ok(r.nuevos >= 0 && r.total >= 2);
+  assert.strictEqual(ch.anotar('Uno de prueba que es bastante largo.').nuevos, 0, 'no se duplica');
+  const t = await ch.contar(async () => { throw new Error('sin red'); }, { fuerte: true });
+  assert.match(t, /de prueba/);
+  assert.strictEqual(ch.modo(true), true); assert.strictEqual(ch.activo(), true); ch.modo(false);
 });
 
 prueba('personajes: cada uno suena con su voz base y guarda su propia personalidad', () => {

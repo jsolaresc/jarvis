@@ -60,14 +60,14 @@ function herramientas() {
       { texto: cadena('Qué hay que recordar.'), minutos: numero('Dentro de cuántos minutos.'), hora: cadena('Hora del día, HH:MM.') }, ['texto']),
     funcion('anotar', 'Guarda una nota; con hora o minutos también avisa. contexto=true si dice "este video"/"esto": guarda link y captura.',
       { texto: cadena('La nota.'), minutos: numero('Aviso en N minutos.'), hora: cadena('Aviso a HH:MM.'), contexto: { type: 'boolean' } }, ['texto']),
-    funcion('descargar', 'Descarga con yt-dlp el video o solo el audio (mp3) de lo que mira en el navegador; "cancelar" frena la descarga.',
+    funcion('descargar', 'Descarga el video o el audio de lo que mira en el navegador.',
       { modo: cadena('Qué hacer.', ['video', 'audio', 'cancelar']), calidad: cadena('Solo si la nombra.', ['720', '1080', 'mejor']), url: cadena('Solo si dictó un link.') }, ['modo']),
     funcion('reproducir_musica', 'Pone MÚSICA (canciones, artistas, álbumes) en YouTube Music; series y películas son ver_contenido. "busqueda" vacía = su Supermix.',
-      { busqueda: cadena('Canción, álbum, artista o género.'), dispositivo: cadena('Solo si nombra otro aparato (Nest, Chromecast…); si no, omitir: suena en la PC.') }),
+      { busqueda: cadena('Canción, álbum, artista o género.'), dispositivo: cadena('Solo si nombra otro aparato; si no, suena en la PC.') }),
     funcion('buscar_en_internet', 'Busca en internet datos actuales o dudosos (noticias, resultados, precios).',
       { consulta: cadena('Qué buscar, en una frase, con sus palabras clave.') }, ['consulta']),
-    funcion('ver_contenido', 'Abre una serie, película o video para VERLO ("poné Los Simpson"): en la PC (en su streaming) o en la tele (solo YouTube).',
-      { titulo: cadena('Qué ver.'), servicio: cadena('Solo si nombró uno (Netflix, Disney, HBO, YouTube...).'), dispositivo: cadena('Solo si nombró la tele u otro aparato; si no, omitir.') }, ['titulo']),
+    funcion('ver_contenido', 'Abre una serie, película o video para verlo, en la PC o en la tele (solo YouTube).',
+      { titulo: cadena('Qué ver.'), servicio: cadena('Solo si lo nombró.'), dispositivo: cadena('Solo si nombró un aparato.') }, ['titulo']),
     funcion('ver_partido', 'Averigua por qué canal pasan el partido de un equipo y abre Flow ("poné a Racing").',
       { equipo: cadena('Nombre del equipo.') }, ['equipo']),
     funcion('novedades', 'WhatsApp y mails pendientes: contarlos, leerlos o borrarlos.',
@@ -75,14 +75,15 @@ function herramientas() {
     funcion('clima', 'Clima actual y pronóstico de una ciudad.',
       { lugar: cadena('Ciudad. Omitir para la ciudad del usuario.'), cuando: cadena('Para cuándo.', ['ahora', 'manana', 'pasado']) }),
     funcion('agenda', 'Eventos del calendario: hoy, mañana o lo próximo.', { cuando: cadena('Para cuándo.', ['hoy', 'manana', 'proximo']) }),
-    funcion('crear_evento', 'Crea un evento en Google Calendar (abre la página cargada y el usuario toca Guardar). Calculá la fecha con "Ahora".',
+    funcion('crear_evento', 'Crea un evento en Google Calendar. Calculá la fecha con "Ahora".',
       { titulo: cadena('Nombre.'), inicio: cadena('AAAA-MM-DDTHH:MM, hora local.'), duracion_min: numero('Minutos; omitir = 60.'), todo_el_dia: { type: 'boolean', description: 'Sin hora.' }, lugar: cadena('Lugar.') }, ['titulo', 'inicio']),
-    funcion('clips', 'Clips de video del juego (repetición instantánea): guardar los últimos segundos, enviarlos por WhatsApp, grabar la pantalla.',
+    funcion('clips', 'Clips del juego: guardar los últimos segundos, enviarlos por WhatsApp, grabar la pantalla.',
       { accion: cadena('Qué hacer.', ['guardar', 'enviar', 'grabar', 'pausar', 'seguir', 'parar', 'activar', 'desactivar']), segundos: numero('Últimos N segundos (60 = un minuto).'), contacto: cadena('A quién enviarlo.'), ultimo: { type: 'boolean', description: 'Enviar el último clip ya guardado.' } }, ['accion']),
+    funcion('buscar_telefono', 'Hace sonar el celular para encontrarlo.', { accion: cadena('', ['empezar', 'parar']) }, ['accion']),
     funcion('controlar_musica', 'Controla la música que está sonando.', { accion: cadena('Qué hacer.', ['pausar', 'reanudar', 'siguiente', 'anterior']) }, ['accion']),
     funcion('mirar_camara', 'Solo para describir lo que ve la webcam. Para mandar foto: enviar_foto_whatsapp.'),
     funcion('mirar_pantalla', 'Mira la pantalla del usuario ("¿qué estoy viendo?").'),
-    funcion('terminar_conversacion', 'Cierra la conversación.', { motivo: cadena('despedida o sin_pedido (ruido, sin querer).', ['despedida', 'sin_pedido']) }, ['motivo']),
+    funcion('terminar_conversacion', 'Cierra la conversación.', { motivo: cadena('', ['despedida', 'sin_pedido']) }, ['motivo']),
   ];
   if (c.salidasAudio.length) lista.push(funcion('cambiar_salida_audio', 'Cambia la salida de sonido de la PC.', { salida: cadena('Nombre de la salida.') }, ['salida']));
   if (c.teles.length) {
@@ -329,6 +330,7 @@ async function usar(nombre, a, s, confirmado = false) {
     case 'agenda': return acciones.ejecutarPaso({ tipo: 'agenda', cuando: a.cuando || 'hoy' }, voz);
     case 'clips': return acciones.ejecutarPaso({ tipo: 'clip', accion: a.accion, segundos: a.segundos, contacto: a.contacto, ultimo: !!a.ultimo }, voz);
     case 'crear_evento': return acciones.ejecutarPaso({ tipo: 'evento', titulo: a.titulo, inicio: a.inicio, duracionMin: a.duracion_min, todoElDia: !!a.todo_el_dia, lugar: a.lugar }, voz);
+    case 'buscar_telefono': return acciones.ejecutarPaso({ tipo: 'buscar_telefono', accion: a.accion === 'parar' ? 'parar' : 'empezar' }, voz);
     case 'controlar_musica': return acciones.ejecutarPaso({ tipo: 'musica_control', accion: a.accion }, voz);
     case 'terminar_conversacion':
       s.terminar = true;
