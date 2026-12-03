@@ -244,6 +244,9 @@ async function hasta(fn, ms = 20000, que = '') {
     await p.click('#sumar-widget');
     await p.click('#catalogo button:has-text("Descargar")');
     await hasta(() => p.locator('.w-descargar').count(), 3000, 'widget Descargar');
+    assert.strictEqual(await p.locator('.w-descargar button[aria-label="Descargar"]').count(), 1, 'un botón claro para descargar');
+    assert.strictEqual(await p.locator('.w-descargar .segmentado button[aria-checked="true"]').count(), 2, 'qué y dónde, como opciones elegidas');
+    await p.waitForTimeout(400); await p.locator('.widget:has(.w-descargar)').last().screenshot({ path: path.join(SALIDA, '6a1-widget-descargar.png') }).catch(() => {});
     await p.click('#sumar-widget');
     await p.click('#catalogo button:has-text("WhatsApp")');
     await hasta(() => p.locator('#widgets .widget').last().locator('text=WhatsApp').count(), 3000, 'widget WhatsApp');

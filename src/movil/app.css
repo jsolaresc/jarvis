@@ -646,8 +646,11 @@ button.ancho-lleno { width: 100%; min-height: 48px; border-radius: 12px; border:
 .wt-estado { min-height: 0 !important; }
 .wt-atajos { background: none !important; }
 .w-atajos { display: grid; grid-template-columns: repeat(var(--col, 4), minmax(0, 1fr)); gap: 8px; }
-.w-descargar { display: grid; gap: 8px; }
-.w-descargar .fichas-resp { display: flex; gap: 6px; flex-wrap: wrap; }
+.w-descargar { display: grid; gap: 8px; padding: 8px; }
+.w-descargar .h-fila .icono.principal:disabled { opacity: .5; }
+.d-como { display: grid; grid-template-columns: 1fr 1.4fr; gap: 6px; }
+.d-como .segmentado { border-radius: 999px; }
+.d-como .segmentado button { min-height: 34px; border-radius: 999px; font-size: 14px; white-space: nowrap; padding: 0 6px; }
 .w-descargar .progreso { height: 4px; border-radius: 2px; background: var(--borde, #2a2f38); overflow: hidden; }
 .w-descargar .progreso i { display: block; height: 100%; background: var(--ojo); }
 .w-orden { margin-left: auto; min-width: 22px; height: 22px; border-radius: 11px; display: grid; place-items: center; background: var(--ojo); color: #000; font-size: 12px; font-weight: 700; }

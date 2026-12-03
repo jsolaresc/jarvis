@@ -35,7 +35,12 @@ public class JarvisWebViewClient extends BridgeWebViewClient {
         String ruta = u.getPath();
         if ("localhost".equals(u.getHost()) && ruta != null && ruta.startsWith("/pc/api/") && "GET".equalsIgnoreCase(request.getMethod())) {
             String base = prefs.getString("base", "");
-            if (!base.isEmpty()) return traer(base + u.getEncodedPath().substring(3) + (u.getEncodedQuery() != null ? "?" + u.getEncodedQuery() : ""), request.getRequestHeaders());
+            String resto = u.getEncodedPath().substring(3) + (u.getEncodedQuery() != null ? "?" + u.getEncodedQuery() : "");
+            // En casa, la dirección de la red; si no contesta (estás afuera), la pública de Tailscale.
+            WebResourceResponse r = base.isEmpty() ? null : traer(base + resto, request.getRequestHeaders());
+            String publica = prefs.getString("publica", "");
+            if ((r == null || r.getStatusCode() == 502) && publica.startsWith("https://")) r = traer(publica + resto, request.getRequestHeaders());
+            if (r != null) return r;
         }
         return super.shouldInterceptRequest(view, request);
     }
@@ -43,7 +48,7 @@ public class JarvisWebViewClient extends BridgeWebViewClient {
     private WebResourceResponse traer(String url, Map<String, String> pedidas) {
         try {
             HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-            c.setConnectTimeout(6000);
+            c.setConnectTimeout(4000);
             c.setReadTimeout(30000);
             for (Map.Entry<String, String> h : pedidas.entrySet()) {
                 if ("range".equalsIgnoreCase(h.getKey())) c.setRequestProperty("Range", h.getValue());

@@ -129,7 +129,8 @@ const baseActual = () => { const pc = pcElegida(); return !pc ? '' : modoAfuera 
 const u = (ruta) => { const b = baseActual(); return b && typeof ruta === 'string' && ruta.startsWith('/api/') ? b + ruta : ruta; };
 // Videos, audios y miniaturas: en la app de Android pasan por la propia app (https://localhost/pc/…), que se los pide a la PC.
 // Así el WebView los trata como propios (sin bloqueos por venir de otra dirección) y se pueden adelantar.
-const medio = (ruta) => (NATIVO && pcElegida() && typeof ruta === 'string' && ruta.startsWith('/api/') ? `/pc${ruta}` : u(ruta));
+// Desde afuera van directo a la dirección pública (https): el atajo de la app solo conoce la de casa.
+const medio = (ruta) => (NATIVO && !modoAfuera && pcElegida() && typeof ruta === 'string' && ruta.startsWith('/api/') ? `/pc${ruta}` : u(ruta));
 class SinPC extends Error {}
 class NoVinculado extends Error {}
 async function api(ruta, { metodo = 'GET', cuerpo, espera = 20000, base, reintento = false } = {}) {
@@ -368,7 +369,7 @@ const local = {
   escribir(l) { guardado.escribir('archivos', l); },
   clave: (id) => `/local/${id}`,
   async guardarDesde(url, meta, alAvanzar = () => {}, { conToken = false } = {}) {
-    const directo = !NATIVO || conToken; // los enlaces de clips pasan por la app; lo demás va con el token
+    const directo = !NATIVO || conToken || modoAfuera; // los enlaces de clips pasan por la app; lo demás va con el token
     const r = await fetch(directo ? u(url) : medio(url), { headers: directo ? { Authorization: `Bearer ${guardado.token}` } : {}, cache: 'no-store' });
     if (!r.ok || !r.body) throw new Error(r.status === 404 ? 'El archivo ya no está en la PC.' : `La PC contestó ${r.status}.`);
     const total = Number(r.headers.get('content-length')) || meta.bytes || 0;
@@ -1139,22 +1140,31 @@ function contenidoW(w) {
     }
     case 'descargar': {
       if (!(w.tam === 2)) return boton('bajar', 'Descargar', () => abrirDescargar());
-      const campo = h('input', { type: 'url', placeholder: 'Pegá un link', inputmode: 'url', autocomplete: 'off', 'aria-label': 'Link para descargar' });
-      const bajar = async (modo, para, b) => {
-        const l = linkDe(campo.value);
-        if (!l) { abrirDescargar(); return; }
-        if (b) b.disabled = true;
-        try { const r = await pedirDescarga(l, modo, para); campo.value = ''; aviso(r.texto || 'Lo estoy bajando.', { tipo: 'bien', accion: { texto: 'Ver', hacer: () => irAUbicacion('raiz') } }); }
-        catch (x) { aviso(errorDe(x), { tipo: 'mal' }); } finally { if (b) b.disabled = false; }
+      // Una fila como la de "Pedile algo": el link y el botón de bajar. Abajo, cómo (se recuerda, igual que en la hoja).
+      const campo = h('input', { type: 'url', placeholder: 'Pegá un link', inputmode: 'url', autocomplete: 'off', 'aria-label': 'Link para descargar', enterkeyhint: 'go' });
+      let [modo, para] = guardado.leer('descarga.como', 'video-celular').split('-');
+      const elegir = (opciones, actual, alElegir) => {
+        const caja = h('div', { class: 'segmentado', role: 'radiogroup' });
+        const pintar = (v) => caja.querySelectorAll('button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.v === v)));
+        caja.append(...opciones.map(([v, t]) => h('button', { type: 'button', role: 'radio', 'data-v': v, onclick: () => { alElegir(v); pintar(v); guardado.escribir('descarga.como', `${modo}-${para}`); } }, t)));
+        pintar(actual); return caja;
       };
-      const pegar = h('button', { type: 'button', class: 'icono', 'aria-label': 'Pegar el link copiado', html: svg('link', 20), onclick: async () => { try { const l = linkDe(await navigator.clipboard.readText()); if (l) campo.value = l; else aviso('No hay un link copiado.'); } catch { campo.focus(); } } });
+      const boton = h('button', { type: 'button', class: 'icono principal', 'aria-label': 'Descargar', html: svg('bajar', 20) });
+      boton.onclick = async () => {
+        let l = linkDe(campo.value);
+        if (!l && !campo.value.trim()) { try { l = linkDe(await navigator.clipboard.readText()); if (l) campo.value = l; } catch {} }
+        if (!l) { aviso(campo.value.trim() ? 'Ese link no lo reconozco.' : 'Pegá un link primero.'); campo.focus(); return; }
+        boton.disabled = true;
+        try { const r = await pedirDescarga(l, modo, para); campo.value = ''; aviso(r.texto || 'Lo estoy bajando.', { tipo: 'bien', accion: { texto: 'Ver', hacer: () => irAUbicacion('raiz') } }); }
+        catch (x) { aviso(errorDe(x), { tipo: 'mal' }); } finally { boton.disabled = false; }
+      };
+      campo.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); boton.click(); } });
       const activas = w.alto === 2 ? descargas.filter((d) => d.estado === 'bajando' || d.estado === 'espera' || trayendo.has(d.id)).slice(0, 2) : [];
       return h('div', { class: 'w-descargar' },
-        h('div', { class: 'w-nota' }, campo, pegar),
-        h('div', { class: 'fichas-resp' },
-          h('button', { type: 'button', class: 'on', onclick: (ev) => bajar('video', 'celular', ev.currentTarget) }, 'Video'),
-          h('button', { type: 'button', onclick: (ev) => bajar('audio', 'celular', ev.currentTarget) }, 'Audio'),
-          h('button', { type: 'button', onclick: (ev) => bajar('video', 'pc', ev.currentTarget) }, 'En la PC')),
+        h('div', { class: 'h-fila' }, campo, boton),
+        h('div', { class: 'd-como' },
+          elegir([['video', 'Video'], ['audio', 'Audio']], modo, (v) => { modo = v; }),
+          elegir([['celular', 'Al celular'], ['pc', 'En la PC']], para, (v) => { para = v; })),
         ...activas.map((d) => { const t = trayendo.get(d.id); const pct = t !== undefined ? Math.round(t * 100) : d.pct || 0; return h('div', { class: 'w-fila' }, h('span', {}, h('b', {}, d.nombre || 'Video'), h('small', {}, `${pct}%`)), h('div', { class: 'progreso' }, h('i', { style: `width:${pct}%` }))); }));
     }
     case 'whatsapp': return boton('whatsapp', w.para ? `WhatsApp a ${w.para}` : 'WhatsApp', () => editarWhatsApp(w.para || ''));
