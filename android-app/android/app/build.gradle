@@ -30,6 +30,8 @@ android {
             }
         }
     }
+    // Las librerías nativas van comprimidas: el .apk baja mucho más liviano (Android las descomprime al instalar).
+    packaging { jniLibs { useLegacyPackaging = true } }
     buildTypes {
         release {
             if (System.getenv("JARVIS_KEYSTORE")) signingConfig signingConfigs.release

@@ -14,7 +14,8 @@ android {
         // Subir SOLO cuando cambie el extra (Jarvis pide actualizarlo si tiene una versión más vieja que la que necesita).
         versionCode 1
         versionName "1"
-        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
+        // Solo celulares de 64 bits (casi todos): con los de 32 también, el extra pesaría el doble.
+        ndk { abiFilters 'arm64-v8a' }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_21
