@@ -771,6 +771,12 @@ descargas.configurar({
 manejar('descargas:estado', async () => ({ ...descargas.estado(), ytdlp: await descargas.buscarYtdlp(), version: await descargas.version() }));
 manejar('descargas:iniciar', (p) => descargas.iniciar({ modo: p && p.modo, calidad: p && p.calidad, url: p && p.url }));
 manejar('descargas:cancelar', () => descargas.cancelar());
+manejar('descargas:alCelular', (p) => {
+  const url = String((p && p.url) || '').trim();
+  if (!/^https?:\/\//.test(url)) throw new Error('Pegá un link.');
+  const n = celular.encargarDescarga({ url, modo: p.modo });
+  return n === 1 ? 'Listo: el celular lo baja apenas se conecte (si la app está abierta, al toque).' : `Listo: lo bajan tus ${n} celulares apenas se conecten.`;
+});
 manejar('descargas:buscar', async () => ({ ytdlp: await descargas.buscarYtdlp({ olvidar: true }), version: await descargas.version() }));
 manejar('descargas:bajarYtdlp', async () => { if (process.platform !== 'win32') throw new Error('Solo en Windows.'); await descargas.bajarYtdlp(); return { ytdlp: await descargas.buscarYtdlp({ olvidar: true }), version: await descargas.version() }; });
 manejar('descargas:actualizar', () => descargas.actualizar());
@@ -1603,6 +1609,7 @@ celular.configurar({
     } catch (e) { historial.terminar(entrada, { respuesta: e.message, ok: false }); throw e; }
   },
   // Lo que avisa el celular: entra como cualquier otro aviso (origen 'celular'), con sus reglas, y no se repite lo mismo seguido.
+  iaParaCelular: async () => ((leerConfig().celular || {}).iaPropia === false ? [] : require('./pensar').paraCelular()),
   notificacionDelCelular: (n, quien) => {
     const clave = `celular|${n.paquete || n.app}|${n.titulo}|${n.texto}`;
     if (notificaciones.pendientes('celular').some((x) => x.clave === clave)) return 'repetida';

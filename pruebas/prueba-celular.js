@@ -50,6 +50,7 @@ celular.configurar({
   recortar: async (a, t) => { hecho.push(['recortar', path.basename(a), t.desde, t.hasta, t.reemplazar, JSON.stringify(t.edicion)]); return 'Recortado'; },
   enviarRecorte: async (a, t, c) => { hecho.push(['enviarRecorte', path.basename(a), c, JSON.stringify(t.edicion)]); return `Recorte a ${c}`; },
   renombrarClip: (a, n) => { hecho.push(['renombrar', path.basename(a), n]); return path.join(path.dirname(a), `${n}.mp4`); },
+  iaParaCelular: async () => [{ id: 'groq', nombre: 'Groq', base: 'https://api.groq.com/openai/v1', clave: 'gsk_prueba', modelos: ['openai/gpt-oss-120b'] }],
   notificacionDelCelular: (n, q) => { hecho.push(['noti', n.app, n.titulo, n.texto, q.id]); return 'avisar'; },
   miniatura: async () => `data:image/jpeg;base64,${Buffer.from('jpg-de-mentira').toString('base64')}`,
   enviarArchivo: async (a, c) => { hecho.push(['enviarArchivo', path.basename(a), c, fs.existsSync(a) ? fs.readFileSync(a).length : -1]); return `Mandado a ${c}`; },
@@ -258,6 +259,17 @@ prueba('avisos del celular en la PC: llegan con la app y lo que dice', async () 
   assert.deepStrictEqual(hecho[0].slice(0, 4), ['noti', 'Mercado Pago', 'Te transfirieron', '$ 1.000']);
   assert.strictEqual((await pedir('/api/notificaciones', { metodo: 'POST', token, cuerpo: { app: '' } })).status, 400);
   assert.strictEqual((await pedir('/api/notificaciones', { metodo: 'POST', cuerpo: { app: 'X', texto: 'y' } })).status, 401, 'sin token, nada');
+});
+
+prueba('el cerebro del celular recibe las claves; la PC le encarga descargas', async () => {
+  const ia = await jsonDe(await pedir('/api/ia', { token }));
+  assert.deepStrictEqual(ia.dato.proveedores.map((p) => [p.id, p.modelos[0]]), [['groq', 'openai/gpt-oss-120b']]);
+  const n = celular.encargarDescarga({ url: 'https://youtu.be/abc', modo: 'audio' });
+  assert.ok(n >= 1);
+  const e1 = await jsonDe(await pedir('/api/estado', { token }));
+  assert.deepStrictEqual(e1.dato.encargos.map((x) => [x.url, x.modo]), [['https://youtu.be/abc', 'audio']]);
+  const e2 = await jsonDe(await pedir('/api/estado', { token }));
+  assert.deepStrictEqual(e2.dato.encargos, [], 'se entrega una sola vez');
 });
 
 prueba('archivos de la PC: clips y audios, con enlaces y sin rutas', async () => {

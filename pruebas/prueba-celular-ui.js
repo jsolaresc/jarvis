@@ -547,6 +547,7 @@ async function hasta(fn, ms = 20000, que = '') {
         atajoPendiente: async () => ({}),
         subirArchivo: async () => {},
       };
+      window.pluginFalso = plugin; window.oyentesFalsos = oyentes;
       window.atrasFalso = () => oyentes.atras && oyentes.atras();
       Object.assign(plugin, {
         afueraIniciar: async () => { A.tsIniciado = true; },
@@ -803,6 +804,30 @@ async function hasta(fn, ms = 20000, que = '') {
     assert.ok(await pA.locator('.disparador .dias button').count() === 7, 'días de la semana');
     await pA.screenshot({ path: path.join(SALIDA, '27-android-rutina-disparador.png'), fullPage: true });
     await pA.click('#ed-botones button:has-text("Cerrar")');
+
+    // Jarvis sin la PC: el cerebro del celular usa la IA (de mentira) y una herramienta propia (alarma).
+    await pA.evaluate(() => {
+      const A = window.androidFalso; A.http = [];
+      window.pluginFalso.alarma = async (o) => { A.alarma = o; };
+      window.pluginFalso.http = async (o) => {
+        const cuerpo = JSON.parse(o.cuerpo || '{}'); A.http.push(cuerpo);
+        const ultimo = cuerpo.messages[cuerpo.messages.length - 1];
+        const msg = ultimo.role === 'tool' ? { role: 'assistant', content: 'Listo, te puse la alarma a las 7.' } : { role: 'assistant', content: '', tool_calls: [{ id: 't1', type: 'function', function: { name: 'alarma', arguments: '{"hora":"07:00"}' } }] };
+        return { status: 200, cuerpo: JSON.stringify({ choices: [{ message: msg }] }) };
+      };
+      localStorage.setItem('jarvis.ia.proveedores', JSON.stringify([{ id: 'groq', nombre: 'Groq', base: 'https://api.groq.com/openai/v1', clave: 'x', modelos: ['openai/gpt-oss-120b'] }]));
+      localStorage.setItem('jarvis.ia.cuando', String(Date.now()));
+      localStorage.setItem('jarvis.ia.donde', '"celular"');
+    });
+    await pA.click('#abajo button[data-hoja="charla"]');
+    await pA.fill('#texto', 'despertame a las 7');
+    await pA.click('#enviar');
+    await hasta(() => pA.locator('#mensajes li.jarvis', { hasText: 'te puse la alarma a las 7' }).count(), 8000, 'contesta el celular solo');
+    const alarma = await pA.evaluate(() => window.androidFalso.alarma);
+    assert.deepStrictEqual([alarma.hora, alarma.minutos], [7, 0], 'puso la alarma en el celular');
+    assert.ok(await pA.evaluate(() => window.androidFalso.http[0].tools.some((t) => t.function.name === 'descargar')), 'el modelo recibe las herramientas del celular');
+    await pA.screenshot({ path: path.join(SALIDA, '28-android-sin-pc.png'), fullPage: true });
+    await pA.evaluate(() => localStorage.setItem('jarvis.ia.donde', '"auto"'));
 
     // Se lo desvincula desde la PC (así queda un solo celular para lo que sigue).
     const estCel = await notch.evaluate(() => window.jarvis.pedir('celular:estado', false));

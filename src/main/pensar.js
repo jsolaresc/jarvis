@@ -283,5 +283,21 @@ function estado() {
 
 function olvidar() { enfriando.clear(); cache.clear(); sinExtra.clear(); for (const k of Object.keys(informe)) delete informe[k]; }
 
+// Para el celular vinculado: los proveedores en la nube que tenés configurados (clave y modelos), así la app
+// piensa sola cuando la PC está apagada. Ollama no viaja: corre en esta PC.
+async function paraCelular() {
+  const c = leerConfig().ia || {};
+  const orden = (c.orden || ['groq', 'gemini']).filter((id) => id !== 'ollama' && PROVEEDORES[id]);
+  const salida = [];
+  for (const id of orden) {
+    const p = datos(id);
+    if (!configurado(p) || p.local) continue;
+    let modelos = [];
+    try { modelos = p.modelo ? [p.modelo] : (await p.candidatos(p)).slice(0, 3); } catch {}
+    if (modelos.length) salida.push({ id, nombre: p.nombre, base: p.base, clave: p.clave, modelos });
+  }
+  return salida;
+}
 module.exports = {
+  paraCelular,
   llamadasEnTexto, preguntar, probar, estado, listarOllama, elegirDeGemini, olvidar, PROVEEDORES };

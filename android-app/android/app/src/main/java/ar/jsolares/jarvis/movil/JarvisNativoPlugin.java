@@ -432,6 +432,51 @@ public class JarvisNativoPlugin extends Plugin {
         }
     }
 
+    // ---- El cerebro del celular: pedidos HTTPS a los servicios gratuitos (sin las trabas de CORS del navegador) ----
+    private static final String[] HOSTS = { "api.groq.com", "generativelanguage.googleapis.com", "api.open-meteo.com", "geocoding-api.open-meteo.com" };
+
+    @PluginMethod
+    public void http(PluginCall call) {
+        final String url = call.getString("url", "");
+        Uri u = Uri.parse(url);
+        boolean permitido = "https".equals(u.getScheme());
+        if (permitido) { permitido = false; for (String h : HOSTS) if (h.equals(u.getHost())) permitido = true; }
+        if (!permitido) { call.reject("Esa dirección no está permitida."); return; }
+        final String metodo = call.getString("metodo", "GET");
+        final String cuerpo = call.getString("cuerpo", null);
+        final JSObject cabeceras = call.getObject("cabeceras", new JSObject());
+        final int espera = call.getInt("espera", 60000);
+        new Thread(() -> {
+            try {
+                HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                c.setConnectTimeout(10000);
+                c.setReadTimeout(espera);
+                c.setRequestMethod(metodo);
+                java.util.Iterator<String> k = cabeceras.keys();
+                while (k.hasNext()) { String n = k.next(); c.setRequestProperty(n, cabeceras.getString(n)); }
+                if (cuerpo != null) {
+                    c.setDoOutput(true);
+                    try (OutputStream o = c.getOutputStream()) { o.write(cuerpo.getBytes("UTF-8")); }
+                }
+                int st = c.getResponseCode();
+                java.io.InputStream in = st >= 400 ? c.getErrorStream() : c.getInputStream();
+                StringBuilder sb = new StringBuilder();
+                if (in != null) {
+                    java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(in, "UTF-8"));
+                    char[] buf = new char[8192];
+                    for (int n; (n = br.read(buf)) > 0; ) sb.append(buf, 0, n);
+                    br.close();
+                }
+                JSObject r = new JSObject();
+                r.put("status", st);
+                r.put("cuerpo", sb.toString());
+                call.resolve(r);
+            } catch (Exception e) {
+                call.reject("Sin conexión: " + e.getMessage());
+            }
+        }).start();
+    }
+
     // ---- Avisos del celular en la PC ----
     @PluginMethod
     public void notisPC(PluginCall call) {
@@ -520,7 +565,10 @@ public class JarvisNativoPlugin extends Plugin {
         a.nombre = limpiarNombre(call.getString("nombre", "archivo"));
         a.mime = call.getString("mime", "application/octet-stream");
         try {
-            if ("compartir".equals(a.destino)) {
+            if ("temp".equals(a.destino)) { // para editar un video guardado en la app (ver JarvisMediosPlugin)
+                a.archivo = new File(JarvisMediosPlugin.carpetaTrabajo(getContext()), "origen-" + UUID.randomUUID() + "-" + a.nombre);
+                a.salida = new FileOutputStream(a.archivo);
+            } else if ("compartir".equals(a.destino)) {
                 File carpeta = new File(getContext().getCacheDir(), "compartir");
                 // Lo compartido antes ya no hace falta.
                 File[] viejos = carpeta.listFiles();
@@ -586,7 +634,9 @@ public class JarvisNativoPlugin extends Plugin {
         try {
             a.salida.close();
             JSObject r = new JSObject();
-            if ("compartir".equals(a.destino)) {
+            if ("temp".equals(a.destino)) {
+                r.put("temp", a.archivo.getName());
+            } else if ("compartir".equals(a.destino)) {
                 Uri uri = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", a.archivo);
                 Intent enviar = new Intent(Intent.ACTION_SEND);
                 enviar.setType(a.mime);

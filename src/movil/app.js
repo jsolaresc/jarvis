@@ -250,6 +250,10 @@ async function refrescar({ silencioso = false } = {}) {
     if (NATIVO && Date.now() - ultimaSincro > 5 * 60000) { ultimaSincro = Date.now(); sincronizarAvisos(); }
     if (pastilla.dataset.fase === 'dormido') fase('reposo');
     if (cola.length) mandarCola();
+    // Lo que la PC pidió bajar al celular ("Al celular" en Descargas de la PC).
+    for (const x of estado.encargos || []) pedirDescarga(x.url, x.modo, 'celular').then((r) => aviso(r.texto || 'Lo estoy bajando.', { tipo: 'bien' })).catch((e) => aviso(errorDe(e), { tipo: 'mal' }));
+    // El cerebro del celular: las claves de IA de la PC, una vez por hora.
+    if (Date.now() - guardado.leer('ia.cuando', 0) > 3600000) actualizarIA();
     if (estado.despertar && estado.despertar.mac && !modoAfuera) guardado.escribir('despertar', estado.despertar);
     pintarVigilar();
     escucharNovedades();
@@ -321,7 +325,7 @@ function sumar(quien, texto) {
   pintarCharla();
 }
 let ocupado = false;
-async function mandarTexto(t) {
+async function mandarTexto(t, { porVoz = false } = {}) {
   const texto = String(t || '').trim();
   if (!texto || ocupado) return;
   const link = linkDe(texto);
@@ -333,10 +337,14 @@ async function mandarTexto(t) {
   $('#mensajes').append(pensando); $('#mensajes').scrollTop = 1e9;
   fase('pensando');
   try {
-    const r = await api('/api/texto', { metodo: 'POST', cuerpo: { texto }, espera: 120000 });
+    // Sin la PC (o si elegiste que piense el celular), entiende el pedido el propio celular con tus claves de IA.
+    const enCelu = iaDisponible() && guardado.leer('ia.donde', 'auto') === 'celular';
+    let r;
+    try { r = enCelu ? await pensarEnCelu(texto) : await api('/api/texto', { metodo: 'POST', cuerpo: { texto }, espera: 120000 }); }
+    catch (e) { if (e instanceof SinPC && iaDisponible()) r = await pensarEnCelu(texto); else throw e; }
     pensando.remove();
-    sumar('jarvis', r.texto || 'Listo.');
-    if (guardado.leer('voz.leer', false) && r.texto) leerEnVozAlta(r.texto);
+    if (r.texto || !r.enCelu) sumar('jarvis', r.texto || 'Listo.');
+    if ((porVoz || guardado.leer('voz.leer', false)) && r.texto) leerEnVozAlta(r.texto);
     if (NATIVO) setTimeout(sincronizarAvisos, 1500); // por si fue "recordame…": que el celular ya lo tenga
     fase(/^(No pude|Algo falló)/.test(r.texto || '') ? 'error' : 'ok', 1400);
     // Jarvis preguntó "¿lo hago?": botones para contestar de un toque.
@@ -358,6 +366,124 @@ const campoTexto = $('#texto');
 campoTexto.addEventListener('input', () => { campoTexto.style.height = 'auto'; campoTexto.style.height = `${Math.min(140, campoTexto.scrollHeight)}px`; });
 campoTexto.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); $('#form-texto').requestSubmit(); } });
 $('#form-texto').addEventListener('submit', (e) => { e.preventDefault(); const t = campoTexto.value; campoTexto.value = ''; campoTexto.style.height = 'auto'; mandarTexto(t); });
+
+// ---------- El cerebro del celular: entender pedidos sin la PC ----------
+// La PC le pasa sus claves gratuitas (Groq, Gemini) si en Ajustes → Celular está permitido. El celular le pregunta al
+// modelo con herramientas propias (abrir apps, alarmas, descargas al celular, rutinas…). Lo que necesita la PC queda en la fila.
+const iaDisponible = () => (guardado.leer('ia.proveedores', []) || []).length > 0;
+async function actualizarIA() {
+  try { const r = await api('/api/ia', { espera: 20000 }); guardado.escribir('ia.proveedores', r.proveedores || []); guardado.escribir('ia.cuando', Date.now()); } catch {}
+}
+async function httpIA(url, { metodo = 'GET', cabeceras = {}, cuerpo, espera = 60000 } = {}) {
+  if (NATIVO && nativo.http) {
+    const r = await nativo.http({ url, metodo, cabeceras, cuerpo: cuerpo === undefined ? undefined : JSON.stringify(cuerpo), espera });
+    let dato = {}; try { dato = JSON.parse(r.cuerpo || '{}'); } catch {}
+    return { status: r.status, dato };
+  }
+  const r = await fetch(url, { method: metodo, headers: { ...cabeceras, ...(cuerpo !== undefined ? { 'Content-Type': 'application/json' } : {}) }, body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo) });
+  let dato = {}; try { dato = await r.json(); } catch {}
+  return { status: r.status, dato };
+}
+const fn = (name, description, properties = {}, required = []) => ({ type: 'function', function: { name, description, parameters: { type: 'object', properties, required } } });
+const txt = (description) => ({ type: 'string', description });
+const HERRAMIENTAS_CELU = [
+  fn('abrir_app', 'Abre una app del celular.', { nombre: txt('Nombre de la app') }, ['nombre']),
+  fn('abrir_link', 'Abre un link https.', { url: txt('https://…') }, ['url']),
+  fn('whatsapp', 'Deja armado un WhatsApp (lo manda el usuario).', { numero: txt('Con código de país, vacío = elegir en WhatsApp'), mensaje: txt('Mensaje') }, ['mensaje']),
+  fn('llamar', 'Llama a un número.', { numero: txt('Número') }, ['numero']),
+  fn('alarma', 'Pone una alarma en el reloj del celular.', { hora: txt('HH:MM'), texto: txt('Nombre opcional') }, ['hora']),
+  fn('temporizador', 'Pone un temporizador.', { minutos: { type: 'number' } }, ['minutos']),
+  fn('recordatorio', 'Avisa en el celular en un momento.', { texto: txt('Qué recordar'), cuando: txt('Fecha y hora local, AAAA-MM-DDTHH:MM') }, ['texto', 'cuando']),
+  fn('clima', 'Pronóstico del tiempo.', { lugar: txt('Ciudad (vacío = la del usuario)') }),
+  fn('musica', 'Busca música en YouTube Music.', { busqueda: txt('Canción, artista o género') }, ['busqueda']),
+  fn('descargar', 'Baja un video o audio de un link.', { url: txt('Link'), modo: { type: 'string', enum: ['video', 'audio'] }, donde: { type: 'string', enum: ['celular', 'pc'] } }, ['url']),
+  fn('rutina', 'Hace una rutina (del celular o de la PC) por su nombre.', { nombre: txt('Nombre') }, ['nombre']),
+  fn('pedir_a_la_pc', 'Lo que solo puede hacer la PC (programas, juegos, teles, luces, WhatsApp desde la PC, clips). Si la PC no está, queda en la fila.', { pedido: txt('El pedido, tal cual') }, ['pedido']),
+  fn('terminar', 'No era un pedido: no contestes nada.'),
+];
+let charlaCelu = [];
+async function herramientaCelu(nombre, a = {}) {
+  switch (nombre) {
+    case 'abrir_app': return pasoCelu({ tipo: 'app', app: a.nombre });
+    case 'abrir_link': return pasoCelu({ tipo: 'link', url: a.url });
+    case 'whatsapp': return pasoCelu({ tipo: 'whatsapp', numero: a.numero, mensaje: a.mensaje });
+    case 'llamar': return pasoCelu({ tipo: 'llamar', numero: a.numero });
+    case 'alarma': return pasoCelu({ tipo: 'alarma', hora: a.hora, texto: a.texto });
+    case 'temporizador': return pasoCelu({ tipo: 'temporizador', minutos: a.minutos });
+    case 'recordatorio': {
+      const cuando = new Date(a.cuando).getTime();
+      if (!(cuando > Date.now())) throw new Error('Esa hora ya pasó.');
+      const l = recordatoriosCelu().filter((x) => x.cuando > Date.now());
+      l.push({ id: `rc|${Date.now().toString(36)}|${cuando}`, cuando, titulo: 'Recordatorio', texto: String(a.texto || '').slice(0, 200), tipo: 'recordatorio' });
+      guardado.escribir('recordatorios.celu', l); sincronizarAvisos();
+      return `Te aviso ${new Date(cuando).toLocaleString('es-AR', { weekday: 'long', hour: '2-digit', minute: '2-digit' })}`;
+    }
+    case 'clima': return climaCelu(a.lugar);
+    case 'musica': await abrirEnlace(`https://music.youtube.com/search?q=${encodeURIComponent(a.busqueda || '')}`); return 'Abrí YouTube Music con la búsqueda';
+    case 'descargar': { const r = await pedirDescarga(a.url, a.modo === 'audio' ? 'audio' : 'video', a.donde === 'pc' ? 'pc' : 'celular'); return r.texto || 'Bajando'; }
+    case 'rutina': {
+      const q = String(a.nombre || '').toLowerCase();
+      const rc = rutinasCelu().find((r) => r.nombre.toLowerCase() === q) || rutinasCelu().find((r) => r.nombre.toLowerCase().includes(q));
+      if (rc) { const x = await correrRutinaCelu(rc); return x.ok ? `Hice "${rc.nombre}"` : x.errores.join('; '); }
+      const rp = (estado && estado.rutinas || []).find((r) => primerNombre(r.nombre).toLowerCase().includes(q));
+      if (!rp) throw new Error(`No tengo una rutina "${a.nombre}".`);
+      return pasoCelu({ tipo: 'rutina_pc', rutina: rp.id });
+    }
+    case 'pedir_a_la_pc': return pasoCelu({ tipo: 'pedido_pc', texto: a.pedido });
+    default: throw new Error(`No sé hacer "${nombre}".`);
+  }
+}
+const recordatoriosCelu = () => { const l = guardado.leer('recordatorios.celu', []); return Array.isArray(l) ? l : []; };
+async function climaCelu(lugar) {
+  const ciudad = String(lugar || guardado.leer('ia.ciudad', '') || 'Buenos Aires');
+  const g = await httpIA(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(ciudad)}&count=1&language=es`);
+  const p = (g.dato.results || [])[0]; if (!p) throw new Error(`No encontré "${ciudad}".`);
+  const c = await httpIA(`https://api.open-meteo.com/v1/forecast?latitude=${p.latitude}&longitude=${p.longitude}&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=3`);
+  const d = c.dato; if (!d.current) throw new Error('No pude ver el clima.');
+  return JSON.stringify({ lugar: p.name, ahora: d.current.temperature_2m, codigo: d.current.weather_code, dias: (d.daily.time || []).map((t, i) => ({ dia: t, max: d.daily.temperature_2m_max[i], min: d.daily.temperature_2m_min[i], lluvia: d.daily.precipitation_probability_max[i] })) });
+}
+async function preguntarIA(mensajes) {
+  const provs = guardado.leer('ia.proveedores', []);
+  let ultimo = null;
+  for (const p of provs) {
+    for (const modelo of p.modelos || []) {
+      try {
+        const r = await httpIA(`${p.base}/chat/completions`, { metodo: 'POST', cabeceras: { Authorization: `Bearer ${p.clave}`, 'Content-Type': 'application/json' }, cuerpo: { model: modelo, messages: mensajes, tools: HERRAMIENTAS_CELU, temperature: 0.4, ...(/gpt-oss/.test(modelo) ? { reasoning_effort: 'low' } : {}) }, espera: 60000 });
+        if (r.status === 401 || r.status === 403) { ultimo = new Error(`${p.nombre}: la clave no anda.`); break; }
+        if (r.status >= 400) { ultimo = new Error(`${p.nombre}: ${(r.dato.error && r.dato.error.message) || r.status}`); continue; }
+        const m = r.dato.choices && r.dato.choices[0] && r.dato.choices[0].message;
+        if (m) return m;
+      } catch (e) { ultimo = e; }
+    }
+  }
+  throw ultimo || new Error('No hay IA configurada en la PC.');
+}
+async function pensarEnCelu(texto) {
+  const ahora = new Date();
+  const rutinas = [...rutinasCelu().map((r) => r.nombre), ...((estado && estado.rutinas) || []).map((r) => primerNombre(r.nombre))].filter(Boolean);
+  const sistema = `Sos Jarvis, un asistente de voz argentino: contestás en castellano rioplatense, corto y cálido, sin emojis ni formato. Ahora estás en el celular del usuario${conectado ? '' : ' y la PC no está disponible'}. Hoy es ${ahora.toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}, son las ${ahora.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}. Usá las herramientas para hacer cosas; no inventes resultados. Lo que necesita la PC va con pedir_a_la_pc. Si no era un pedido, usá terminar. Rutinas: ${rutinas.join(', ') || 'ninguna'}.`;
+  charlaCelu = [...charlaCelu.slice(-8), { role: 'user', content: texto }];
+  const mensajes = [{ role: 'system', content: sistema }, ...charlaCelu];
+  for (let vuelta = 0; vuelta < 4; vuelta++) {
+    const m = await preguntarIA(mensajes);
+    const llamadas = m.tool_calls || [];
+    if (!llamadas.length) {
+      const dicho = String(m.content || '').trim() || 'Listo.';
+      charlaCelu.push({ role: 'assistant', content: dicho });
+      return { texto: dicho, enCelu: true };
+    }
+    mensajes.push({ role: 'assistant', content: m.content || '', tool_calls: llamadas });
+    for (const ll of llamadas) {
+      const nombre = ll.function && ll.function.name;
+      if (nombre === 'terminar') return { texto: '', enCelu: true };
+      let args = {}; try { args = JSON.parse((ll.function && ll.function.arguments) || '{}'); } catch {}
+      let resultado;
+      try { resultado = String(await herramientaCelu(nombre, args) || 'Hecho'); } catch (e) { resultado = `Error: ${e.message}`; }
+      mensajes.push({ role: 'tool', tool_call_id: ll.id, content: resultado });
+    }
+  }
+  return { texto: 'Listo.', enCelu: true };
+}
 
 // ---------- Archivos guardados en este celular ----------
 // Se guardan dentro de la app (Cache Storage del navegador: aguanta archivos grandes y no los borra al actualizar).
@@ -440,10 +566,45 @@ function ofrecerDescarga(link) {
   $('#mensajes').append(caja); $('#mensajes').scrollTop = 1e9;
 }
 // Bajar un link: el mismo pedido desde la Charla, la hoja "Descargar", el widget o un atajo.
+// "Al celular" lo baja el propio celular (yt-dlp en la app de Android), haya PC o no. "En la PC" lo baja la PC
+// (si no contesta, queda en la fila). Si el celular no puede, la PC lo baja y el celular se lo trae, como antes.
 async function pedirDescarga(link, modo, para) {
-  const r = await api('/api/descargas', { metodo: 'POST', cuerpo: { url: link, modo, calidad: guardado.leer('descarga.calidad', '1080'), para } });
-  seguirDescargas();
-  return r;
+  if (para === 'celular' && MEDIOS && typeof MEDIOS.ytdlDescargar === 'function' && guardado.leer('descarga.enCelular', true)) { bajarEnCelular(link, modo); return { texto: `Lo bajo acá en el celular (${modo === 'audio' ? 'solo el audio' : 'video'}).` }; }
+  try {
+    const r = await api('/api/descargas', { metodo: 'POST', cuerpo: { url: link, modo, calidad: guardado.leer('descarga.calidad', '1080'), para } });
+    seguirDescargas();
+    return r;
+  } catch (e) {
+    if (e instanceof SinPC && para === 'pc') { encolar({ tipo: 'descarga', url: link, modo, titulo: `Bajar en la PC: ${link}` }, { silencioso: true }); return { texto: 'La PC no contesta: lo bajo en la PC cuando vuelva.' }; }
+    throw e;
+  }
+}
+// Descargas que hace el propio celular: { id, nombre, modo, para: 'celular', estado, pct, error, enCelu: true }
+const descargasCelu = [];
+const todasLasDescargas = () => [...descargasCelu, ...descargas];
+async function bajarEnCelular(link, modo) {
+  const id = `c${Date.now().toString(36)}`;
+  const d = { id, nombre: '', modo, para: 'celular', estado: 'bajando', pct: 0, error: '', enCelu: true };
+  descargasCelu.unshift(d); pintarDescargas();
+  const oyente = await MEDIOS.addListener('ytdlProgreso', (x) => {
+    if (x.id !== id) return;
+    d.pct = Math.max(0, Math.min(100, Math.round(Number(x.pct) || 0)));
+    const m = /Destination: .*\/(?:ytdl-[^/]+\/)?(.+?)\.[a-z0-9]+$/i.exec(x.linea || ''); if (m && !d.nombre) d.nombre = m[1];
+    pintarDescargas();
+  }).catch(() => null);
+  try {
+    const r = await MEDIOS.ytdlDescargar({ id, url: link, modo, calidad: guardado.leer('descarga.calidad', '1080') });
+    d.nombre = sinExt(r.nombre); d.estado = 'pasando'; d.pct = 100; pintarDescargas();
+    await local.guardarDesde(`/trabajo/${encodeURIComponent(r.temp)}`, { nombre: r.nombre, tipo: modo === 'audio' ? 'audio' : 'video', bytes: r.bytes });
+    MEDIOS.borrarTemp({ nombre: r.temp }).catch(() => {});
+    d.estado = 'listo';
+    aviso(`Listo: "${d.nombre}" está en el celular.`, { tipo: 'bien', ms: 5000, accion: { texto: 'Ver', hacer: () => irAUbicacion('celular') } });
+    if (hojaActual === 'archivos') pintarArchivos();
+    setTimeout(() => { const k = descargasCelu.indexOf(d); if (k >= 0) descargasCelu.splice(k, 1); pintarDescargas(); }, 8000);
+  } catch (e) {
+    d.estado = 'error'; d.error = /Unsupported URL|no es compatible/i.test(e.message) ? 'Ese sitio no se puede bajar.' : e.message;
+    aviso(`No pude bajarlo en el celular: ${d.error}`, { tipo: 'mal', ms: 7000 });
+  } finally { if (oyente && oyente.remove) oyente.remove(); pintarDescargas(); }
 }
 // La hoja "Descargar": pegás el link (si ya hay uno copiado, aparece solo) y elegís cómo.
 async function abrirDescargar(link = '') {
@@ -492,6 +653,7 @@ function menuAdjuntar() {
   abrirLista('', [
     { icono: 'whatsapp', nombre: 'WhatsApp', fn: () => editarWhatsApp() },
     { icono: 'bajar', nombre: 'Descargar un video', fn: () => abrirDescargar() },
+    ...(NATIVO ? [{ icono: 'clip', nombre: 'Editar un video del teléfono', fn: () => editarVideoDelTelefono() }] : []),
     { icono: 'subir', nombre: 'Subir un archivo a la PC', fn: () => $('#chat-archivo').click() },
     { icono: 'cerrar', nombre: 'Borrar la charla', fn: () => { charla = []; guardado.escribir('charla', charla); pintarCharla(); } },
   ]);
@@ -522,11 +684,11 @@ function pintarDescargas() {
   // El widget "Descargar" grande muestra lo que se está bajando (sin pisar lo que estés escribiendo en él).
   if (hojaActual === 'inicio' && !editando && widgets.some((w) => w.tipo === 'descargar' && w.alto === 2) && !(document.activeElement && document.activeElement.closest && document.activeElement.closest('.w-descargar'))) pintarInicio();
   const ul = $('#lista-descargas');
-  const visibles = descargas.filter((d) => !(d.para === 'celular' && d.estado === 'listo' && !trayendo.has(d.id) && !d.bajar));
+  const visibles = todasLasDescargas().filter((d) => d.enCelu || !(d.para === 'celular' && d.estado === 'listo' && !trayendo.has(d.id) && !d.bajar));
   ul.replaceChildren(...visibles.map((d) => {
     const t = trayendo.get(d.id);
     const pct = t !== undefined ? Math.round(t * 100) : d.pct;
-    const que = d.estado === 'error' ? d.error : d.estado === 'espera' ? 'En la fila' : d.estado === 'bajando' ? `La PC lo está bajando: ${d.pct}%` : t !== undefined ? `Pasándolo al celular: ${pct}%` : d.para === 'pc' ? 'Listo, quedó en la PC' : 'Listo';
+    const que = d.estado === 'error' ? d.error : d.enCelu ? (d.estado === 'bajando' ? `El celular lo está bajando: ${d.pct}%` : d.estado === 'pasando' ? 'Guardándolo…' : 'Listo, está en el celular') : d.estado === 'espera' ? 'En la fila' : d.estado === 'bajando' ? `La PC lo está bajando: ${d.pct}%` : t !== undefined ? `Pasándolo al celular: ${pct}%` : d.para === 'pc' ? 'Listo, quedó en la PC' : 'Listo';
     return h('li', { class: d.estado === 'error' ? 'mal' : '' },
       h('span', { class: 'ic', html: svg(d.modo === 'audio' ? 'musica' : 'bajar') }),
       h('div', { class: 'datos' }, h('b', {}, d.nombre || (d.modo === 'audio' ? 'Audio' : 'Video')), h('span', {}, `${d.para === 'pc' ? 'Para la PC' : 'Para el celular'}. ${que}`),
@@ -592,6 +754,7 @@ function pintarRaiz() {
     itemMas('pc', 'Jarvis', () => irAUbicacion('pc'), 'Clips, descargas y capturas'),
     itemMas('carpeta', 'Carpetas de la PC', () => irAUbicacion('carpetas')),
     itemMas('celu', 'Este celular', () => irAUbicacion('celular'), local.lista().length ? `${local.lista().length} ${local.lista().length === 1 ? 'archivo' : 'archivos'}` : ''),
+    ...(NATIVO ? [itemMas('clip', 'Editar un video del teléfono', () => editarVideoDelTelefono(), 'De la galería, WhatsApp o Descargas, sin la PC')] : []),
     ...fijadas.map((w) => itemMas('estrella', w.nombre || 'Carpeta', () => irAUbicacion('carpetas', { c: w.c, r: w.r }))));
 }
 async function pintarArchivos() {
@@ -656,7 +819,7 @@ async function abrirArchivo(a, enCel = donde === 'celular') {
   $('#ha-progreso').hidden = true;
   if (!$('#ha-para').value && estado && estado.enviarA) $('#ha-para').value = estado.enviarA;
   const wa = ['whatsapp', 'WhatsApp', () => { $('#ha-wa').hidden = !$('#ha-wa').hidden; if (!$('#ha-wa').hidden) $('#ha-para').focus(); }];
-  if (enCel) accionesHoja([['compartir', 'Compartir', compartir], ['bajar', 'Descargas', exportar], ['subir', 'A la PC', pasarAPC], wa], [['cerrar', 'Borrar del celular', borrarLocal, 'peligro']]);
+  if (enCel) accionesHoja([['compartir', 'Compartir', compartir], ['bajar', 'Descargas', exportar], ['subir', 'A la PC', pasarAPC], wa, ...(MEDIOS && a.tipo !== 'audio' ? [['clip', 'Editar', () => editarEnCelular()]] : [])], [['cerrar', 'Borrar del celular', borrarLocal, 'peligro']]);
   else accionesHoja([['bajar', 'Al celular', pasarAlCelular], ['compartir', 'Compartir', compartir], wa, ...(a.tipo === 'clip' ? [['clip', 'Editar', () => abrirRecorte()]] : [])], a.tipo === 'clip' ? [['editar', 'Cambiar el nombre', () => renombrarClip()]] : []);
   hoja.showModal();
 }
@@ -667,19 +830,9 @@ function accionesHoja(principales, secundarias) {
   $('#ha-acciones').replaceChildren(...secundarias.map(([ic, t, fn, clase]) => h('button', { type: 'button', class: clase || '', onclick: (ev) => fn(ev.currentTarget) }, h('span', { class: 'acc-mini', html: svg(ic, 18) }), t)));
   $('#ha-acciones').hidden = !secundarias.length;
 }
-// Editar un clip de la PC (lo hace la PC con ffmpeg): desde y hasta mirando el video, formato (original, vertical 9:16
-// o cuadrado, con el encuadre de izquierda a derecha) y velocidad. Se guarda como clip nuevo, reemplaza el original
-// (que va a la Papelera de la PC) o se manda por WhatsApp sin guardar nada.
-function abrirRecorte() {
-  const a = abierto && abierto.a; const v = $('#ha-medio video');
-  if (!a || !v) return;
-  if (!v.src) { // primero hay que tenerlo para verlo
-    abierto.alCargar = () => { abierto.alCargar = null; abrirRecorte(); };
-    const b = $('#ha-medio .ha-play'); if (b) b.click();
-    return;
-  }
-  if (!isFinite(v.duration) || !v.duration) { v.addEventListener('loadedmetadata', abrirRecorte, { once: true }); return; }
-  const dur = v.duration;
+// Controles para editar un video que se está viendo en la hoja: desde y hasta, formato (original, vertical 9:16 o
+// cuadrado, con el encuadre de izquierda a derecha) y velocidad. Los usan el editor de la PC y el del celular.
+function controlesVideo(v, dur) {
   const r = { desde: 0, hasta: dur, formato: 'original', encuadre: 0.5, velocidad: 1 };
   const etiqueta = h('p', { class: 'tenue rc-texto' });
   const pintarTexto = () => { const largo = (r.hasta - r.desde) / r.velocidad; etiqueta.textContent = `Desde ${tiempo(r.desde)} hasta ${tiempo(r.hasta)} · queda de ${largo.toFixed(1).replace('.', ',')} s`; };
@@ -692,7 +845,9 @@ function abrirRecorte() {
     });
     return h('label', { class: 'rc-barra' }, h('span', {}, nombre), i);
   };
-  // Vista previa del formato: el mismo video recortado con CSS (lo de verdad lo hace la PC).
+  const encuadreBarra = h('input', { type: 'range', min: '0', max: '1', step: '0.01', value: '0.5', 'aria-label': 'Encuadre' });
+  const encuadre = h('label', { class: 'rc-barra', hidden: true }, h('span', {}, 'Encuadre'), encuadreBarra);
+  // Vista previa del formato: el mismo video recortado con CSS (lo de verdad lo hace quien edita).
   const pintarFormato = () => {
     const recorta = r.formato !== 'original';
     v.style.aspectRatio = r.formato === 'vertical' ? '9 / 16' : r.formato === 'cuadrado' ? '1 / 1' : '';
@@ -700,43 +855,119 @@ function abrirRecorte() {
     v.style.maxHeight = recorta ? '46vh' : ''; v.style.width = recorta ? 'auto' : ''; v.style.margin = recorta ? '0 auto' : '';
     encuadre.hidden = !recorta;
   };
+  encuadreBarra.addEventListener('input', () => { r.encuadre = Number(encuadreBarra.value); pintarFormato(); });
   const opciones = (lista, k, alCambiar) => {
     const caja = h('div', { class: 'segmentado', role: 'radiogroup' });
     const marcar = () => caja.querySelectorAll('button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.v === String(r[k]))));
     caja.append(...lista.map(([val, t]) => h('button', { type: 'button', role: 'radio', 'data-v': String(val), onclick: () => { r[k] = val; marcar(); alCambiar(); } }, t)));
     marcar(); return caja;
   };
-  const encuadreBarra = h('input', { type: 'range', min: '0', max: '1', step: '0.01', value: '0.5', 'aria-label': 'Encuadre' });
-  encuadreBarra.addEventListener('input', () => { r.encuadre = Number(encuadreBarra.value); pintarFormato(); });
-  const encuadre = h('label', { class: 'rc-barra', hidden: true }, h('span', {}, 'Encuadre'), encuadreBarra);
-  const edicion = () => ({ formato: r.formato, encuadre: r.encuadre, velocidad: r.velocidad });
   const probar = () => { v.playbackRate = r.velocidad; v.currentTime = r.desde; v.play().catch(() => {}); const corte = () => { if (v.currentTime >= r.hasta) { v.pause(); v.removeEventListener('timeupdate', corte); } }; v.addEventListener('timeupdate', corte); };
-  const guardar = async (b, reemplazar) => {
-    if (reemplazar && !confirm('¿Reemplazar el clip original por esta versión? El original va a la Papelera de la PC.')) return;
-    await trabajando(b, async () => {
-      const res = await api('/api/archivos/recortar', { metodo: 'POST', cuerpo: { id: a.id, desde: r.desde, hasta: r.hasta, reemplazar, edicion: edicion() }, espera: 300000 });
-      aviso(res.texto || 'Listo: quedó en la PC.', { tipo: 'bien', ms: 6000 });
-      cerrarHoja(); cargarArchivos();
-    });
-  };
-  const para = entrada(guardado.leer('wa.para', '') || (estado && estado.enviarA) || '', { placeholder: 'Contacto o grupo', list: 'contactos', maxlength: '80', 'aria-label': 'A quién mandarle el recorte' });
-  const mandar = async (b) => {
-    const c = para.value.trim(); if (!c) { para.focus(); aviso('¿A quién se lo mando?'); return; }
-    guardado.escribir('wa.para', c);
-    await trabajando(b, async () => {
-      const res = await api('/api/archivos/recortar', { metodo: 'POST', cuerpo: { id: a.id, desde: r.desde, hasta: r.hasta, edicion: edicion(), contacto: c }, espera: 300000 });
-      aviso(res.texto || `Listo: se lo mandé a ${c}.`, { tipo: 'bien', ms: 6000 });
-    });
-  };
   pintarTexto();
-  $('#ha-principales').replaceChildren(); $('#ha-acciones').hidden = false;
-  $('#ha-acciones').replaceChildren(h('div', { class: 'recorte' }, barra('desde', 'Desde'), barra('hasta', 'Hasta'), etiqueta,
-    h('span', { class: 'rc-et' }, 'Formato'), opciones([['original', 'Original'], ['vertical', '9:16'], ['cuadrado', '1:1']], 'formato', pintarFormato), encuadre,
-    h('span', { class: 'rc-et' }, 'Velocidad'), opciones([[0.5, '0,5×'], [1, '1×'], [1.5, '1,5×'], [2, '2×']], 'velocidad', () => { v.playbackRate = r.velocidad; pintarTexto(); }),
-    h('div', { class: 'fila' }, h('button', { type: 'button', onclick: probar }, 'Ver cómo queda'), h('button', { type: 'button', class: 'principal', onclick: (ev) => guardar(ev.currentTarget, false) }, 'Guardar como clip nuevo')),
-    h('div', { class: 'fila' }, h('button', { type: 'button', onclick: (ev) => guardar(ev.currentTarget, true) }, 'Reemplazar el original')),
-    h('span', { class: 'rc-et' }, 'Mandar este recorte por WhatsApp (no se guarda)'),
-    h('div', { class: 'fila rc-mandar' }, para, h('button', { type: 'button', onclick: (ev) => mandar(ev.currentTarget) }, 'Mandar'))));
+  return {
+    r,
+    edicion: () => ({ formato: r.formato, encuadre: r.encuadre, velocidad: r.velocidad }),
+    nodos: [barra('desde', 'Desde'), barra('hasta', 'Hasta'), etiqueta,
+      h('span', { class: 'rc-et' }, 'Formato'), opciones([['original', 'Original'], ['vertical', '9:16'], ['cuadrado', '1:1']], 'formato', pintarFormato), encuadre,
+      h('span', { class: 'rc-et' }, 'Velocidad'), opciones([[0.5, '0,5×'], [1, '1×'], [1.5, '1,5×'], [2, '2×']], 'velocidad', () => { v.playbackRate = r.velocidad; pintarTexto(); }),
+      h('div', { class: 'fila' }, h('button', { type: 'button', onclick: probar }, 'Ver cómo queda'))],
+  };
+}
+// Espera a que el video de la hoja tenga duración y llama a fn(v, duración).
+function conVideoListo(fn) {
+  const v = $('#ha-medio video');
+  if (!v) return;
+  if (!v.src) { // lo de la PC primero hay que traerlo para verlo
+    abierto.alCargar = () => { abierto.alCargar = null; conVideoListo(fn); };
+    const b = $('#ha-medio .ha-play'); if (b) b.click();
+    return;
+  }
+  if (!isFinite(v.duration) || !v.duration) { v.addEventListener('loadedmetadata', () => conVideoListo(fn), { once: true }); return; }
+  fn(v, v.duration);
+}
+// Editar un clip de la PC (lo hace la PC con ffmpeg). Se guarda como clip nuevo, reemplaza el original
+// (que va a la Papelera de la PC) o se manda por WhatsApp sin guardar nada.
+function abrirRecorte() {
+  const a = abierto && abierto.a; if (!a) return;
+  conVideoListo((v, dur) => {
+    const c = controlesVideo(v, dur); const r = c.r;
+    const guardar = async (b, reemplazar) => {
+      if (reemplazar && !confirm('¿Reemplazar el clip original por esta versión? El original va a la Papelera de la PC.')) return;
+      await trabajando(b, async () => {
+        const res = await api('/api/archivos/recortar', { metodo: 'POST', cuerpo: { id: a.id, desde: r.desde, hasta: r.hasta, reemplazar, edicion: c.edicion() }, espera: 300000 });
+        aviso(res.texto || 'Listo: quedó en la PC.', { tipo: 'bien', ms: 6000 });
+        cerrarHoja(); cargarArchivos();
+      });
+    };
+    const para = entrada(guardado.leer('wa.para', '') || (estado && estado.enviarA) || '', { placeholder: 'Contacto o grupo', list: 'contactos', maxlength: '80', 'aria-label': 'A quién mandarle el recorte' });
+    const mandar = async (b) => {
+      const cto = para.value.trim(); if (!cto) { para.focus(); aviso('¿A quién se lo mando?'); return; }
+      guardado.escribir('wa.para', cto);
+      await trabajando(b, async () => {
+        const res = await api('/api/archivos/recortar', { metodo: 'POST', cuerpo: { id: a.id, desde: r.desde, hasta: r.hasta, edicion: c.edicion(), contacto: cto }, espera: 300000 });
+        aviso(res.texto || `Listo: se lo mandé a ${cto}.`, { tipo: 'bien', ms: 6000 });
+      });
+    };
+    $('#ha-principales').replaceChildren(); $('#ha-acciones').hidden = false;
+    $('#ha-acciones').replaceChildren(h('div', { class: 'recorte' }, ...c.nodos,
+      h('div', { class: 'fila' }, h('button', { type: 'button', class: 'principal', onclick: (ev) => guardar(ev.currentTarget, false) }, 'Guardar como clip nuevo'), h('button', { type: 'button', onclick: (ev) => guardar(ev.currentTarget, true) }, 'Reemplazar el original')),
+      h('span', { class: 'rc-et' }, 'Mandar este recorte por WhatsApp (no se guarda)'),
+      h('div', { class: 'fila rc-mandar' }, para, h('button', { type: 'button', onclick: (ev) => mandar(ev.currentTarget) }, 'Mandar'))));
+  });
+}
+// Editar un video en el propio celular, sin la PC (Android lo procesa). Sirve para lo guardado en la app
+// y para cualquier video del teléfono (galería, WhatsApp, Descargas). El resultado queda en "Este celular".
+const MEDIOS = NATIVO ? (CAP.registerPlugin ? CAP.registerPlugin('JarvisMedios') : (CAP.Plugins || {}).JarvisMedios) : null;
+function editarEnCelular({ externo = null } = {}) {
+  const a = abierto && abierto.a;
+  if (!MEDIOS) { aviso('Editar en el celular anda en la app de Android.', { tipo: 'mal' }); return; }
+  conVideoListo((v, dur) => {
+    const c = controlesVideo(v, dur); const r = c.r;
+    const sinAudio = casilla(false, 'Sin sonido');
+    const guardar = async (b, reemplazar) => {
+      if (reemplazar && !confirm('¿Reemplazar el video guardado en el celular por esta versión?')) return;
+      await trabajando(b, async () => {
+        let origen = externo ? externo.uri : '';
+        let tempOrigen = '';
+        if (!externo) { const x = await aAndroid(await local.blob(a.id), a.nombre, 'temp'); tempOrigen = x.temp; origen = `temp:${x.temp}`; }
+        const id = Date.now().toString(36);
+        const oyente = await MEDIOS.addListener('videoProgreso', (d) => { if (d.id === id) progreso(Math.min(0.95, (Number(d.pct) || 0) / 100)); }).catch(() => null);
+        try {
+          const res = await MEDIOS.editarVideo({ id, origen, desde: r.desde, hasta: r.hasta, ...c.edicion(), sinAudio: sinAudio.c.checked });
+          const base = sinExt(externo ? externo.nombre : a.nombre);
+          const item = await local.guardarDesde(`/trabajo/${encodeURIComponent(res.temp)}`, { nombre: `${base} (editado).mp4`, tipo: 'video', bytes: res.bytes });
+          MEDIOS.borrarTemp({ nombre: res.temp }).catch(() => {});
+          if (reemplazar && a) { await local.borrar(a.id); const l = local.lista(); const k = l.findIndex((x) => x.id === item.id); if (k >= 0) { l[k].nombre = a.nombre; local.escribir(l); } }
+          aviso(reemplazar ? 'Listo: el video quedó editado.' : 'Listo: el video editado está en "Este celular".', { tipo: 'bien', ms: 6000, accion: { texto: 'Ver', hacer: () => irAUbicacion('celular') } });
+          cerrarHoja(); if (hojaActual === 'archivos') pintarArchivos();
+        } finally {
+          if (oyente && oyente.remove) oyente.remove();
+          if (tempOrigen) MEDIOS.borrarTemp({ nombre: tempOrigen }).catch(() => {});
+        }
+      });
+    };
+    $('#ha-principales').replaceChildren(); $('#ha-acciones').hidden = false;
+    $('#ha-acciones').replaceChildren(h('div', { class: 'recorte' }, ...c.nodos, sinAudio.nodo,
+      h('p', { class: 'tenue' }, 'Lo hace el celular, sin la PC. Un video largo puede tardar un rato.'),
+      h('div', { class: 'fila' }, h('button', { type: 'button', class: 'principal', onclick: (ev) => guardar(ev.currentTarget, false) }, 'Guardar como video nuevo'),
+        a && !externo ? h('button', { type: 'button', onclick: (ev) => guardar(ev.currentTarget, true) }, 'Reemplazar') : null)));
+  });
+}
+// Elegir un video del teléfono (galería, WhatsApp…) para editarlo acá.
+async function editarVideoDelTelefono() {
+  if (!MEDIOS) { aviso('Esto anda en la app de Android.', { tipo: 'mal' }); return; }
+  let x;
+  try { x = await MEDIOS.elegirVideo(); } catch (e) { if (!/CANCEL|No elegiste/i.test(`${e.code} ${e.message}`)) aviso(e.message, { tipo: 'mal' }); return; }
+  const src = CAP.convertFileSrc ? CAP.convertFileSrc(x.uri) : x.uri;
+  abierto = { a: null, enCel: true, url: '' };
+  $('#ha-medio').replaceChildren(h('video', { controls: '', playsinline: '', src, preload: 'metadata' }));
+  $('#ha-medio').className = '';
+  $('#ha-nombre').textContent = sinExt(x.nombre);
+  $('#ha-datos').textContent = ['Video del teléfono', tam(x.bytes)].filter(Boolean).join(' · ');
+  $('#ha-progreso').hidden = true;
+  $('#ha-principales').replaceChildren();
+  hoja.showModal();
+  editarEnCelular({ externo: x });
 }
 // Cambiar el nombre de un clip de la PC.
 function renombrarClip() {
@@ -1213,7 +1444,7 @@ function contenidoW(w) {
         catch (x) { aviso(errorDe(x), { tipo: 'mal' }); } finally { boton.disabled = false; }
       };
       campo.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); boton.click(); } });
-      const activas = w.alto === 2 ? descargas.filter((d) => d.estado === 'bajando' || d.estado === 'espera' || trayendo.has(d.id)).slice(0, 2) : [];
+      const activas = w.alto === 2 ? todasLasDescargas().filter((d) => d.estado === 'bajando' || d.estado === 'espera' || trayendo.has(d.id)).slice(0, 2) : [];
       return h('div', { class: 'w-descargar' },
         h('div', { class: 'h-fila' }, campo, boton),
         h('div', { class: 'd-como' },
@@ -1329,7 +1560,11 @@ const puedeEscuchar = () => !!(VOZ || ReconocerWeb);
 let escuchandoAhora = null; // { cortar }
 async function escucharVoz({ alParcial = () => {}, alEstado = () => {} } = {}) {
   if (escuchandoAhora) { escuchandoAhora.cortar(); return ''; }
-  if (VOZ) {
+  if (VOZ) { await pausarCheJarvis(); try { return await escucharConVoz({ alParcial, alEstado }); } finally { setTimeout(controlarCheJarvis, 400); } }
+  return escucharWeb({ alParcial, alEstado });
+}
+async function escucharConVoz({ alParcial, alEstado }) {
+  {
     const oyentes = await Promise.all([VOZ.addListener('vozParcial', (d) => alParcial(d.texto || '')), VOZ.addListener('vozEstado', (d) => alEstado(d.estado))]).catch(() => []);
     escuchandoAhora = { cortar: () => VOZ.dejarDeEscuchar().catch(() => {}) };
     alEstado('escuchando');
@@ -1337,6 +1572,8 @@ async function escucharVoz({ alParcial = () => {}, alEstado = () => {} } = {}) {
     catch (e) { if (/not implemented|UNIMPLEMENTED/i.test(e.message || '')) throw new Error('Para hablarle, actualizá la app (menú → Buscar actualizaciones).'); throw e; }
     finally { escuchandoAhora = null; oyentes.forEach((o) => o && o.remove && o.remove()); alEstado('fin'); }
   }
+}
+function escucharWeb({ alParcial, alEstado }) {
   if (!ReconocerWeb) throw new Error('Este navegador no reconoce la voz.');
   return new Promise((ok, mal) => {
     const r = new ReconocerWeb();
@@ -1349,6 +1586,39 @@ async function escucharVoz({ alParcial = () => {}, alEstado = () => {} } = {}) {
     alEstado('escuchando');
     r.start();
   });
+}
+// ---------- "Che Jarvis" con la app abierta ----------
+// Un oído sin internet (en el celular) que solo reconoce el nombre. Al oírlo, vibra y escucha el pedido con el
+// reconocimiento de siempre; la respuesta se dice en voz alta. Se apaga solo cuando la app queda atrás.
+let cheJarvisPrendido = false; let atendiendoChe = false;
+async function controlarCheJarvis() {
+  if (!VOZ || !VOZ.vigilia) return;
+  const quiere = guardado.leer('cheJarvis', false) && !document.hidden && !escuchandoAhora && !atendiendoChe && !!guardado.token;
+  if (quiere === cheJarvisPrendido) return;
+  cheJarvisPrendido = quiere;
+  try { await VOZ.vigilia({ activo: quiere }); } catch (e) { cheJarvisPrendido = false; if (quiere) { guardado.escribir('cheJarvis', false); aviso(e.message, { tipo: 'mal', ms: 7000 }); pintarAjustesSiHace(); } }
+}
+async function pausarCheJarvis() { if (cheJarvisPrendido && VOZ) { cheJarvisPrendido = false; await VOZ.vigilia({ activo: false }).catch(() => {}); } }
+if (VOZ && VOZ.addListener) {
+  VOZ.addListener('cheJarvis', async () => {
+    if (atendiendoChe || escuchandoAhora) return;
+    atendiendoChe = true; vibrar(30);
+    try {
+      await pausarCheJarvis();
+      irA('charla');
+      const texto = (await escucharConVoz({ alParcial: (t) => { campoTexto.value = t; }, alEstado: (e) => fase(e === 'escuchando' || e === 'hablando' ? 'escuchando' : 'reposo') })).trim();
+      campoTexto.value = '';
+      if (texto) await mandarTexto(texto, { porVoz: true });
+    } catch (e) { if (!/No te escuché/.test(e.message)) aviso(e.message, { tipo: 'mal' }); }
+    finally { atendiendoChe = false; setTimeout(controlarCheJarvis, 1500); }
+  }).catch(() => {});
+  VOZ.addListener('vigiliaEstado', (d) => {
+    if (d.estado === 'bajando') aviso(`Preparando "Che Jarvis"… ${d.pct || 0} %`, { ms: 4000 });
+    else if (d.estado === 'listo') aviso('Listo: decí "Che Jarvis" con la app abierta.', { tipo: 'bien' });
+    else if (d.estado === 'pausada') cheJarvisPrendido = false;
+  }).catch(() => {});
+  document.addEventListener('visibilitychange', () => setTimeout(controlarCheJarvis, document.hidden ? 0 : 800));
+  setTimeout(controlarCheJarvis, 2500);
 }
 function leerEnVozAlta(texto) {
   const t = String(texto || '').slice(0, 600);
@@ -1824,10 +2094,10 @@ async function sincronizarAvisos() {
   const pc = pcElegida();
   try { await nativo.configurarPC({ base: pc ? baseActual() : '', publica: (pc && pc.publica) || '', token: guardado.token, avisos: avisosActivos(), alInstante: !!guardado.leer('alInstante', false) }); } catch {}
   if (!avisosActivos()) { nativo.programarAvisos({ avisos: [] }).catch(() => {}); return; }
-  try {
-    const r = await api('/api/avisos', { espera: 10000 });
-    await nativo.programarAvisos({ avisos: r.avisos || [] });
-  } catch {}
+  // Los de la PC (la última lista que se pudo traer) más los que anotó el celular solo.
+  try { const r = await api('/api/avisos', { espera: 10000 }); guardado.escribir('avisos.pc', r.avisos || []); } catch {}
+  const locales = recordatoriosCelu().filter((x) => x.cuando > Date.now());
+  try { await nativo.programarAvisos({ avisos: [...guardado.leer('avisos.pc', []), ...locales] }); } catch {}
 }
 function pintarMenuAvisos() { if (hojaActual === 'ajustes') pintarAjustes(); }
 async function cambiarAvisos(activo) {
@@ -2527,6 +2797,7 @@ async function mandarCola() {
       if (Date.now() - x.t > 12 * 3600000) { cola.shift(); continue; }
       try {
         if (x.tipo === 'texto') { const r = await api('/api/texto', { metodo: 'POST', cuerpo: { texto: x.texto }, espera: 120000 }); sumar('jarvis', `(Lo que pediste antes: "${x.texto}") ${r.texto || 'Listo.'}`); }
+        else if (x.tipo === 'descarga') await api('/api/descargas', { metodo: 'POST', cuerpo: { url: x.url, modo: x.modo, calidad: guardado.leer('descarga.calidad', '1080'), para: 'pc' } });
         else await api('/api/accion', { metodo: 'POST', cuerpo: x.pedido, espera: 120000 });
         hechos++;
       } catch (e) {
@@ -3150,6 +3421,7 @@ async function escucharNovedades() {
       novedadDesde = r.hasta || novedadDesde;
       if (primera) continue; // lo viejo ya pasó
       for (const ev of r.eventos || []) if (ev.tipo === 'buscar' && ev.dato) buscarTelefono(ev.dato.accion);
+      if ((r.eventos || []).some((ev) => ev.tipo === 'encargo')) refrescar({ silencioso: true });
       for (const ev of r.eventos || []) if (ev.tipo === 'aviso' && ev.dato) aviso(`${ev.dato.titulo}: ${ev.dato.texto}`, { ms: 9000, ...(ev.dato.tipo === 'movimiento' ? { accion: { texto: 'Ver', hacer: () => abrirCamara() } } : {}) });
     }
   } finally { escuchandoNovedades = false; }
@@ -3211,6 +3483,14 @@ function pintarAjustes() {
         } catch (er) { c.checked = false; aviso(er.message, { tipo: 'mal' }); }
       }),
       guardado.leer('notisPC', false) ? fila('Apps que no se mandan', nombresExcluidos(), h('button', { type: 'button', class: 'chico', onclick: () => elegirExcluidas() }, 'Elegir')) : null) : null,
+    seccion('Jarvis en el celular',
+      fila('Entender pedidos sin la PC', iaDisponible() ? `Con ${guardado.leer('ia.proveedores', []).map((p) => p.nombre).join(' y ')}` : 'La PC todavía no compartió tus claves de IA (Ajustes → Celular en la PC)',
+        h('div', { class: 'fila' }, h('button', { type: 'button', class: 'chico', onclick: async (ev) => { ev.currentTarget.disabled = true; await actualizarIA(); pintarAjustes(); aviso(iaDisponible() ? 'Listo.' : 'La PC no compartió claves.', { tipo: iaDisponible() ? 'bien' : 'mal' }); } }, 'Actualizar'), botonInfo('cerebro'))),
+      iaDisponible() ? interruptor(guardado.leer('ia.donde', 'auto') === 'celular', 'Que piense el celular aunque la PC esté', null, (v) => guardado.escribir('ia.donde', v ? 'celular' : 'auto')) : null,
+      fila('Ciudad para el clima', null, (() => { const c = entrada(guardado.leer('ia.ciudad', ''), { placeholder: 'Buenos Aires', maxlength: '60', 'aria-label': 'Ciudad para el clima' }); c.addEventListener('change', () => guardado.escribir('ia.ciudad', c.value.trim())); return c; })()),
+      NATIVO && VOZ ? interruptor(guardado.leer('cheJarvis', false), '"Che Jarvis" con la app abierta', 'chejarvis', (v) => { guardado.escribir('cheJarvis', v); controlarCheJarvis(); }) : null,
+      MEDIOS ? interruptor(guardado.leer('descarga.enCelular', true), 'Lo que bajás "al celular", lo baja el celular', 'bajarcelu', (v) => guardado.escribir('descarga.enCelular', v)) : null,
+      MEDIOS ? fila('Herramienta de descargas del celular', 'yt-dlp', h('button', { type: 'button', class: 'chico', onclick: async (ev) => { const b = ev.currentTarget; b.disabled = true; try { const r = await MEDIOS.ytdlActualizar(); aviso(r.estado === 'actualizado' ? 'Listo: yt-dlp actualizado.' : 'yt-dlp ya estaba al día.', { tipo: 'bien' }); } catch (e) { aviso(e.message, { tipo: 'mal' }); } b.disabled = false; } }, 'Actualizar')) : null),
     NATIVO ? seccion('Seguridad',
       interruptor(guardado.leer('huella', false), 'Pedir la huella', 'huella', async (v, c) => {
         if (!v) { guardado.escribir('huella', false); return; }
@@ -3345,6 +3625,9 @@ const INFOS = {
   escritorio: ['Gestos', ['Touchpad: deslizá para mover el cursor y tocá para hacer clic.', 'Tocar: el clic va donde tocás; deslizá para arrastrar.', 'Pellizcá para hacer zoom; el zoom sigue al cursor.', 'Dos dedos: desplazar. Tocar con dos dedos: clic derecho.']],
   rutinas: ['Rutinas', ['Una rutina es una lista de pasos que hace la PC: abrir programas, mandar mensajes, cambiar el audio…', 'Tocá "Hacer" para hacerla ahora, o la rutina para cambiarla.', 'Pueden hacerse solas: a una hora, al abrir un juego o al llegar a casa.']],
   afuera: ['Desde afuera', ['Fuera de casa, el celular llega a la PC por su dirección pública.', 'La aprende solo: abrí la app una vez en casa, con "Desde afuera" prendido en la PC (Ajustes → Celular).']],
+  cerebro: ['Jarvis sin la PC', ['Si la PC está apagada o no contesta, el celular entiende el pedido solo, con tus claves gratuitas de IA (las comparte la PC si en Ajustes → Celular está permitido).', 'Sin la PC puede: abrir apps y links, dejar armado un WhatsApp, llamar, alarmas, temporizadores, recordatorios, clima, música, descargas al celular y tus rutinas del celular.', 'Lo que solo hace la PC (programas, juegos, teles, luces, clips) queda en la fila y sale cuando vuelve.']],
+  chejarvis: ['"Che Jarvis" con la app abierta', ['Con la app abierta, decí "Che Jarvis" (o "Hey Jarvis"): vibra y te escucha el pedido. Contesta en voz alta.', 'El oído del nombre funciona sin internet, en el celular. La primera vez baja unos 40 MB.', 'Cuando la app queda atrás o se apaga la pantalla, deja de escuchar. También tenés el atajo "Hablar" manteniendo apretado el ícono de Jarvis.']],
+  bajarcelu: ['Descargas en el celular', ['"Video al celular" y "Solo audio" los baja el propio celular, con o sin la PC, y quedan en Este celular.', '"En la PC" lo baja la PC (si no contesta, queda en la fila).', 'Apagado: la PC baja todo y el celular se lo trae, como antes.']],
   notispc: ['Avisos del celular en la PC', ['Lo que avisan las apps del celular (mensajes, bancos, envíos…) aparece en el notch de la PC, para no tener que mirar el teléfono.', 'WhatsApp no se manda: la PC ya lo recibe y no queremos avisos repetidos. Podés sumar otras apps a esa lista.', 'Android pide un permiso especial ("Acceso a notificaciones"). Nada se guarda en internet: va directo a tu PC.']],
   instante: ['Avisos al instante', ['Movimiento en la cámara, rutinas que se hicieron solas y otros avisos de la PC, en el momento, aunque la app esté cerrada.', 'También hace falta para encontrar el celular: decile a Jarvis en la PC "¿dónde está mi celular?" y suena como alarma, aunque esté en silencio.', 'Android pide una notificación fija chiquita para seguir conectado. Gasta un poco más de batería.']],
   huella: ['Huella', ['Usa la huella, la cara o el bloqueo de pantalla del celular.', 'Se pide al abrir y si la app estuvo más de 2 minutos cerrada.']],

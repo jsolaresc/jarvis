@@ -33,6 +33,21 @@ public class JarvisWebViewClient extends BridgeWebViewClient {
     public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
         Uri u = request.getUrl();
         String ruta = u.getPath();
+        // Lo que hizo el celular (un video editado, una descarga de yt-dlp): la app lo lee de acá y lo guarda entre sus archivos.
+        if ("localhost".equals(u.getHost()) && ruta != null && ruta.startsWith("/trabajo/") && "GET".equalsIgnoreCase(request.getMethod())) {
+            java.io.File f = new java.io.File(JarvisMediosPlugin.carpetaTrabajo(view.getContext()), new java.io.File(Uri.decode(ruta.substring(9))).getName());
+            try {
+                if (!f.isFile()) return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", new HashMap<>(), new ByteArrayInputStream(new byte[0]));
+                Map<String, String> cab = new HashMap<>();
+                cab.put("Content-Length", String.valueOf(f.length()));
+                cab.put("Cache-Control", "no-store");
+                String n = f.getName().toLowerCase();
+                String mime = n.endsWith(".mp3") ? "audio/mpeg" : n.endsWith(".m4a") ? "audio/mp4" : n.endsWith(".webm") ? "video/webm" : n.endsWith(".mkv") ? "video/x-matroska" : n.endsWith(".opus") ? "audio/ogg" : "video/mp4";
+                return new WebResourceResponse(mime, null, 200, "OK", cab, new java.io.FileInputStream(f));
+            } catch (Exception e) {
+                return new WebResourceResponse("text/plain", "utf-8", 500, "Error", new HashMap<>(), new ByteArrayInputStream(new byte[0]));
+            }
+        }
         if ("localhost".equals(u.getHost()) && ruta != null && ruta.startsWith("/pc/api/") && "GET".equalsIgnoreCase(request.getMethod())) {
             String base = prefs.getString("base", "");
             String resto = u.getEncodedPath().substring(3) + (u.getEncodedQuery() != null ? "?" + u.getEncodedQuery() : "");

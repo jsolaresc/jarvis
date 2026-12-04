@@ -206,6 +206,21 @@ function edicionDe(x) {
   if ([0.5, 0.75, 1.25, 1.5, 2].includes(Number(o.velocidad))) ed.velocidad = Number(o.velocidad);
   return ed;
 }
+// Descargas que pidió la PC para el celular ("Video al celular" en Descargas): las baja el propio celular
+// la próxima vez que se conecta (o al toque, si la app está abierta).
+const encargos = new Map(); // id del dispositivo -> [{ url, modo, cuando }]
+function encargarDescarga({ url, modo }) {
+  const lista = publicos();
+  if (!lista.length) throw new Error('No hay ningún celular vinculado.');
+  for (const d of lista) { const l = encargos.get(d.id) || []; l.push({ url: String(url), modo: modo === 'audio' ? 'audio' : 'video', cuando: Date.now() }); encargos.set(d.id, l.slice(-10)); }
+  publicar('encargo', { cuantos: 1 });
+  return lista.length;
+}
+function tomarEncargos(id) {
+  const l = (encargos.get(id) || []).filter((x) => Date.now() - x.cuando < 24 * 3600000);
+  encargos.delete(id);
+  return l;
+}
 function enlazar(archivo, id) {
   const c = crypto.randomBytes(12).toString('hex');
   enlaces.set(c, { archivo, id, vence: Date.now() + 3 * 3600000 });
@@ -405,7 +420,7 @@ async function atender(req, res, { casa = false } = {}) {
     if (ruta.startsWith('/api/pc-archivos') || (ruta === '/api/archivos' && metodo === 'GET') || ruta === '/api/subir' || ruta === '/api/archivos/enviar' || ruta === '/api/clips/enviar') res.once('close', puente.acceso('archivos', yo.nombre, res));
 
     if (ruta === '/api/telefono/encontrado' && metodo === 'POST') { publicar('buscar', { accion: 'parar', id: `b${Date.now().toString(36)}` }); puente.encontrado(yo.nombre); json(res, 200, { ok: true }); return; }
-    if (ruta === '/api/estado' && metodo === 'GET') { json(res, 200, { ...puente.estado(), yo: { id: yo.id, nombre: yo.nombre }, novedad: numero }); return; }
+    if (ruta === '/api/estado' && metodo === 'GET') { json(res, 200, { ...puente.estado(), yo: { id: yo.id, nombre: yo.nombre }, novedad: numero, encargos: tomarEncargos(yo.id) }); return; }
     if (ruta === '/api/novedades' && metodo === 'GET') {
       const desde = Number(url.searchParams.get('desde')) || 0;
       const ya = novedadesDesde(desde);
@@ -492,6 +507,8 @@ async function atender(req, res, { casa = false } = {}) {
       return;
     }
     // Descargar con yt-dlp en la PC: para dejarlo en la PC o para que el celular se lo lleve.
+    // El cerebro del celular: tus claves de IA en la nube, para que la app entienda pedidos sin la PC (si lo permitís en la PC).
+    if (ruta === '/api/ia' && metodo === 'GET') { json(res, 200, { proveedores: await puente.iaParaCelular(yo) || [] }); return; }
     // Una notificación del celular (la manda la app de Android si prendiste "Avisos del celular en la PC").
     if (ruta === '/api/notificaciones' && metodo === 'POST') {
       const b = await leerCuerpo(req);
@@ -789,7 +806,7 @@ async function despublicarDeTailscale(httpsPuerto = 443) {
 }
 
 module.exports = {
-  edicionDe, configurar, iniciar, detener, puerto, publicar, buscarTelefono, atentosAhora, iniciarCasa, detenerCasa, puertoCasa, ipsCasa, idPC, PUERTO_CASA,
+  edicionDe, encargarDescarga, configurar, iniciar, detener, puerto, publicar, buscarTelefono, atentosAhora, iniciarCasa, detenerCasa, puertoCasa, ipsCasa, idPC, PUERTO_CASA,
   nuevoCodigo, cancelarCodigo, codigoVigente, vincular, revocar, renombrar, dispositivos: publicos,
   estadoTailscale, publicarEnTailscale, despublicarDeTailscale, comandoServe,
   limpiarTemporales, TEMP_DESCARGAS, TEMP_SUBIDAS, _nombreSubido: nombreSubido, _anfitrionValido: anfitrionValido, _anfitrionCasa: anfitrionCasa, _esPrivada: esPrivada, _hashDe: hashDe, PUERTO,
