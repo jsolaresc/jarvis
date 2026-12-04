@@ -725,3 +725,16 @@ video { background: #000; }
 #lista-rutinas .r-grupo { list-style: none; font-size: 13px; color: var(--tenue); font-weight: 600; padding: 14px 4px 4px; border: 0; background: none; }
 
 .lista-apps { display: grid; gap: 4px; max-height: 55vh; overflow: auto; }
+
+/* Jarvis solo en el celular: configuración inicial */
+.sin-pc-opcion { display: grid; gap: 8px; margin-top: 18px; }
+.inicial { padding: 28px 20px 40px; display: grid; gap: 12px; align-content: start; max-width: 560px; margin: 0 auto; }
+.inicial h1 { margin: 0; font-size: 26px; }
+.inicial label { font-weight: 600; margin-top: 6px; }
+.inicial .ini-paso { margin: 0; }
+.inicial .ini-ok { color: var(--ojo); font-weight: 600; }
+.inicial details { border: 1px solid var(--linea); border-radius: 14px; padding: 10px 12px; }
+.ini-pie { display: flex; gap: 8px; justify-content: flex-end; align-items: center; margin-top: 12px; }
+.ini-pie .principal { min-width: 120px; }
+.campo-clave { display: grid; gap: 8px; }
+.d-como.solo { grid-template-columns: 1fr; }

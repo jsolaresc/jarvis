@@ -833,6 +833,51 @@ async function hasta(fn, ms = 20000, que = '') {
     const estCel = await notch.evaluate(() => window.jarvis.pedir('celular:estado', false));
     const idA = estCel.dato.dispositivos.find((d) => d.nombre === 'App de prueba').id;
     await notch.evaluate((id) => window.jarvis.pedir('celular:revocar', id), idA);
+
+    // Jarvis solo en el celular (sin PC): configuración inicial con la clave de Groq y un pedido.
+    await pA.close();
+    const pS = await ctxA.newPage();
+    await pS.goto('http://localhost/index.html');
+    await pS.waitForTimeout(800);
+    await pS.evaluate(() => localStorage.clear());
+    await pS.reload();
+    await pS.waitForTimeout(800);
+    await pS.evaluate(() => {
+      const A = window.androidFalso; A.http = [];
+      window.pluginFalso.alarma = async (o) => { A.alarma = o; };
+      window.pluginFalso.http = async (o) => {
+        A.http.push(o.url);
+        if (/\/models/.test(o.url)) return { status: 200, cuerpo: JSON.stringify({ data: [{ id: 'openai/gpt-oss-120b' }] }) };
+        const cuerpo = JSON.parse(o.cuerpo || '{}');
+        const ultimo = cuerpo.messages[cuerpo.messages.length - 1];
+        const msg = ultimo.role === 'tool' ? { role: 'assistant', content: 'Listo, Joaco: alarma a las 8.' } : { role: 'assistant', content: '', tool_calls: [{ id: 't1', type: 'function', function: { name: 'alarma', arguments: '{"hora":"08:00"}' } }] };
+        return { status: 200, cuerpo: JSON.stringify({ choices: [{ message: msg }] }) };
+      };
+    });
+    await hasta(() => pS.locator('#usar-solo:not([hidden])').count(), 5000, 'opción de usar sin PC');
+    await pS.click('#usar-solo');
+    await pS.fill('#inicial input[aria-label="Tu nombre"]', 'Joaco');
+    await pS.click('#inicial .ini-pie button:text-is("Seguir")');
+    await pS.fill('#inicial input[aria-label="Clave de Groq"]', 'gsk_prueba');
+    await pS.screenshot({ path: path.join(SALIDA, '29-solo-clave.png'), fullPage: true });
+    await pS.click('#inicial .campo-clave button:has-text("Probar y guardar")');
+    await hasta(() => pS.locator('#inicial .ini-ok').count(), 5000, 'clave probada');
+    await pS.click('#inicial .ini-pie button:text-is("Seguir")');
+    await pS.fill('#inicial input[aria-label="Tu ciudad"]', 'Buenos Aires');
+    await pS.click('#inicial .ini-pie button:text-is("Seguir")');
+    await pS.click('#inicial button:has-text("Empezar")');
+    await hasta(() => pS.locator('#app:not([hidden])').count(), 5000, 'app sin PC');
+    assert.strictEqual(await pS.locator('#estado-pc').textContent(), 'En este celular');
+    assert.match(await pS.locator('#saludo').textContent(), /Joaco/);
+    await pS.screenshot({ path: path.join(SALIDA, '30-solo-inicio.png'), fullPage: true });
+    await pS.click('#abajo button[data-hoja="charla"]');
+    await pS.fill('#texto', 'despertame a las 8');
+    await pS.click('#enviar');
+    await hasta(() => pS.locator('#mensajes li.jarvis', { hasText: 'alarma a las 8' }).count(), 8000, 'sin PC: contesta el celular');
+    assert.strictEqual((await pS.evaluate(() => window.androidFalso.alarma)).hora, 8);
+    await pS.click('#abajo button[data-hoja="pc"]');
+    await hasta(() => pS.locator('#pc-cuerpo button:has-text("Vincular tu PC")').count(), 5000, 'pestaña PC ofrece vincular');
+    await pS.screenshot({ path: path.join(SALIDA, '31-solo-pc.png'), fullPage: true });
     await ctxA.close();
 
     // La PC lo desvincula: el celular vuelve a pedir código.
