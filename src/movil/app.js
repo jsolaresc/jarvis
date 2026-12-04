@@ -569,7 +569,12 @@ function ofrecerDescarga(link) {
 // "Al celular" lo baja el propio celular (yt-dlp en la app de Android), haya PC o no. "En la PC" lo baja la PC
 // (si no contesta, queda en la fila). Si el celular no puede, la PC lo baja y el celular se lo trae, como antes.
 async function pedirDescarga(link, modo, para) {
-  if (para === 'celular' && MEDIOS && typeof MEDIOS.ytdlDescargar === 'function' && guardado.leer('descarga.enCelular', true)) { bajarEnCelular(link, modo); return { texto: `Lo bajo acá en el celular (${modo === 'audio' ? 'solo el audio' : 'video'}).` }; }
+  if (para === 'celular' && MEDIOS && typeof MEDIOS.ytdlDescargar === 'function' && guardado.leer('descarga.enCelular', true)) {
+    const ex = await MEDIOS.extraEstado().catch(() => ({ instalado: false }));
+    if (ex.instalado && !ex.viejo) { bajarEnCelular(link, modo); return { texto: `Lo bajo acá en el celular (${modo === 'audio' ? 'solo el audio' : 'video'}).` }; }
+    // Sin el extra: se ofrece una vez instalarlo; mientras tanto, lo baja la PC y el celular se lo trae (como antes).
+    if (!guardado.leer('extra.ofrecido', false) || ex.viejo) { guardado.escribir('extra.ofrecido', true); ofrecerExtra(ex.viejo); }
+  }
   try {
     const r = await api('/api/descargas', { metodo: 'POST', cuerpo: { url: link, modo, calidad: guardado.leer('descarga.calidad', '1080'), para } });
     seguirDescargas();
@@ -578,6 +583,21 @@ async function pedirDescarga(link, modo, para) {
     if (e instanceof SinPC && para === 'pc') { encolar({ tipo: 'descarga', url: link, modo, titulo: `Bajar en la PC: ${link}` }, { silencioso: true }); return { texto: 'La PC no contesta: lo bajo en la PC cuando vuelva.' }; }
     throw e;
   }
+}
+// El extra "Jarvis Descargas" (yt-dlp y ffmpeg, ~35 MB): una app aparte, sin ícono, que se instala desde acá.
+// Al actualizar Jarvis no se vuelve a bajar.
+const URL_EXTRA = 'https://github.com/jsolaresc/jarvis/releases/latest/download/Jarvis-Descargas.apk';
+function ofrecerExtra(viejo = false) {
+  aviso(viejo ? 'Hay una versión nueva del extra de descargas.' : 'Para bajar sin la PC, instalá el extra de descargas (~35 MB, una sola vez).', { ms: 12000, accion: { texto: viejo ? 'Actualizar' : 'Instalar', hacer: () => instalarExtra() } });
+}
+async function instalarExtra() {
+  const oyente = await nativo.addListener('actualizacion', (p) => { if (p && p.pct >= 0) aviso(`Bajando el extra de descargas: ${p.pct} %`, { ms: 0 }); }).catch(() => null);
+  try {
+    const r = await nativo.actualizar({ url: URL_EXTRA });
+    if (r && r.permiso === false) aviso('Permití que Jarvis instale apps y volvé a tocar Instalar.', { ms: 8000 });
+    else aviso('Tocá "Instalar" en la pantalla de Android. Después ya podés bajar en el celular.', { ms: 8000 });
+  } catch (e) { aviso(`No pude bajar el extra: ${e.message}`, { tipo: 'mal', ms: 7000 }); }
+  finally { if (oyente && oyente.remove) oyente.remove(); }
 }
 // Descargas que hace el propio celular: { id, nombre, modo, para: 'celular', estado, pct, error, enCelu: true }
 const descargasCelu = [];
@@ -2142,7 +2162,7 @@ async function ultimaVersion() {
   const r = await fetch('https://api.github.com/repos/jsolaresc/jarvis/releases/latest', { cache: 'no-store' });
   if (!r.ok) throw new Error(`GitHub respondió ${r.status}`);
   const d = await r.json();
-  const apk = (d.assets || []).find((x) => /\.apk$/i.test(x.name) && !/prueba/i.test(x.name));
+  const apk = (d.assets || []).find((x) => /\.apk$/i.test(x.name) && !/prueba|descargas/i.test(x.name)); // el de la app, no el extra
   return { version: String(d.tag_name || '').replace(/^v/, ''), url: apk ? apk.browser_download_url : '' };
 }
 let actualizando = false;
@@ -3454,6 +3474,21 @@ function interruptor(valor, texto, info, alCambiar) {
   c.c.addEventListener('change', () => alCambiar(c.c.checked, c.c));
   return h('div', { class: 'ajuste' }, c.nodo, info ? botonInfo(info) : null);
 }
+// Fila de Ajustes del extra de descargas: instalarlo, actualizar yt-dlp o quitarlo.
+function filaExtra(fila) {
+  const caja = h('div', { class: 'fila' });
+  const pie = h('span', {}, 'Revisando…');
+  const nodo = fila('Extra de descargas (yt-dlp y ffmpeg)', null, caja);
+  nodo.querySelector('.datos').append(pie);
+  MEDIOS.extraEstado().then((ex) => {
+    pie.textContent = !ex.instalado ? 'No instalado: lo que bajás "al celular" lo baja la PC. Pesa ~35 MB.' : ex.viejo ? 'Hay una versión nueva.' : 'Instalado. Las actualizaciones de Jarvis no lo tocan.';
+    const btn = (t, f) => h('button', { type: 'button', class: 'chico', onclick: async (ev) => { const b = ev.currentTarget; b.disabled = true; try { await f(); } catch (e) { aviso(e.message, { tipo: 'mal' }); } b.disabled = false; } }, t);
+    caja.replaceChildren(...(!ex.instalado || ex.viejo ? [btn(ex.viejo ? 'Actualizar' : 'Instalar', instalarExtra)] : [
+      btn('Actualizar yt-dlp', async () => { const r = await MEDIOS.ytdlActualizar(); aviso(r.estado === 'actualizado' ? 'Listo: yt-dlp actualizado.' : 'yt-dlp ya estaba al día.', { tipo: 'bien' }); }),
+      btn('Quitar', () => MEDIOS.extraQuitar())]), botonInfo('extra'));
+  }).catch(() => { pie.textContent = 'Actualizá la app para usarlo.'; });
+  return nodo;
+}
 function pintarAjustes() {
   const e = estado || {};
   const pc = pcElegida();
@@ -3490,7 +3525,7 @@ function pintarAjustes() {
       fila('Ciudad para el clima', null, (() => { const c = entrada(guardado.leer('ia.ciudad', ''), { placeholder: 'Buenos Aires', maxlength: '60', 'aria-label': 'Ciudad para el clima' }); c.addEventListener('change', () => guardado.escribir('ia.ciudad', c.value.trim())); return c; })()),
       NATIVO && VOZ ? interruptor(guardado.leer('cheJarvis', false), '"Che Jarvis" con la app abierta', 'chejarvis', (v) => { guardado.escribir('cheJarvis', v); controlarCheJarvis(); }) : null,
       MEDIOS ? interruptor(guardado.leer('descarga.enCelular', true), 'Lo que bajás "al celular", lo baja el celular', 'bajarcelu', (v) => guardado.escribir('descarga.enCelular', v)) : null,
-      MEDIOS ? fila('Herramienta de descargas del celular', 'yt-dlp', h('button', { type: 'button', class: 'chico', onclick: async (ev) => { const b = ev.currentTarget; b.disabled = true; try { const r = await MEDIOS.ytdlActualizar(); aviso(r.estado === 'actualizado' ? 'Listo: yt-dlp actualizado.' : 'yt-dlp ya estaba al día.', { tipo: 'bien' }); } catch (e) { aviso(e.message, { tipo: 'mal' }); } b.disabled = false; } }, 'Actualizar')) : null),
+      MEDIOS ? filaExtra(fila) : null),
     NATIVO ? seccion('Seguridad',
       interruptor(guardado.leer('huella', false), 'Pedir la huella', 'huella', async (v, c) => {
         if (!v) { guardado.escribir('huella', false); return; }
@@ -3627,6 +3662,7 @@ const INFOS = {
   afuera: ['Desde afuera', ['Fuera de casa, el celular llega a la PC por su dirección pública.', 'La aprende solo: abrí la app una vez en casa, con "Desde afuera" prendido en la PC (Ajustes → Celular).']],
   cerebro: ['Jarvis sin la PC', ['Si la PC está apagada o no contesta, el celular entiende el pedido solo, con tus claves gratuitas de IA (las comparte la PC si en Ajustes → Celular está permitido).', 'Sin la PC puede: abrir apps y links, dejar armado un WhatsApp, llamar, alarmas, temporizadores, recordatorios, clima, música, descargas al celular y tus rutinas del celular.', 'Lo que solo hace la PC (programas, juegos, teles, luces, clips) queda en la fila y sale cuando vuelve.']],
   chejarvis: ['"Che Jarvis" con la app abierta', ['Con la app abierta, decí "Che Jarvis" (o "Hey Jarvis"): vibra y te escucha el pedido. Contesta en voz alta.', 'El oído del nombre funciona sin internet, en el celular. La primera vez baja unos 40 MB.', 'Cuando la app queda atrás o se apaga la pantalla, deja de escuchar. También tenés el atajo "Hablar" manteniendo apretado el ícono de Jarvis.']],
+  extra: ['Extra de descargas', ['Para bajar videos y audios en el propio celular, sin la PC, hace falta yt-dlp y ffmpeg. Van en un extra aparte (~35 MB) para que Jarvis pese poco.', 'Se instala una sola vez como una app chiquita sin ícono ("Jarvis Descargas"). Al actualizar Jarvis no se vuelve a bajar.', 'Sin el extra, lo que pedís "al celular" lo baja la PC y el celular se lo trae.']],
   bajarcelu: ['Descargas en el celular', ['"Video al celular" y "Solo audio" los baja el propio celular, con o sin la PC, y quedan en Este celular.', '"En la PC" lo baja la PC (si no contesta, queda en la fila).', 'Apagado: la PC baja todo y el celular se lo trae, como antes.']],
   notispc: ['Avisos del celular en la PC', ['Lo que avisan las apps del celular (mensajes, bancos, envíos…) aparece en el notch de la PC, para no tener que mirar el teléfono.', 'WhatsApp no se manda: la PC ya lo recibe y no queremos avisos repetidos. Podés sumar otras apps a esa lista.', 'Android pide un permiso especial ("Acceso a notificaciones"). Nada se guarda en internet: va directo a tu PC.']],
   instante: ['Avisos al instante', ['Movimiento en la cámara, rutinas que se hicieron solas y otros avisos de la PC, en el momento, aunque la app esté cerrada.', 'También hace falta para encontrar el celular: decile a Jarvis en la PC "¿dónde está mi celular?" y suena como alarma, aunque esté en silencio.', 'Android pide una notificación fija chiquita para seguir conectado. Gasta un poco más de batería.']],

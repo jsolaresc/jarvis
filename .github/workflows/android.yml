@@ -63,6 +63,9 @@ jobs:
           ./gradlew --no-daemon assembleRelease
           mkdir -p "$GITHUB_WORKSPACE/salida"
           cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/salida/$APK_NOMBRE"
+          # El extra opcional "Jarvis Descargas" (yt-dlp y ffmpeg): nombre fijo, así la app lo baja de la última versión.
+          EXTRA=Jarvis-Descargas.apk; case "$APK_NOMBRE" in *-prueba.apk) EXTRA=Jarvis-Descargas-prueba.apk;; esac
+          cp descargas/build/outputs/apk/release/descargas-release.apk "$GITHUB_WORKSPACE/salida/$EXTRA"
           ls -la "$GITHUB_WORKSPACE/salida"
 
       - uses: actions/upload-artifact@v4

@@ -1,0 +1,46 @@
+// "Jarvis Descargas": el extra opcional de la app de Android con yt-dlp y ffmpeg (pesa unos 35 MB).
+// Es una app aparte, sin ícono, que la app de Jarvis instala si querés bajar videos en el propio celular.
+// Así Jarvis pesa poco, y al actualizar Jarvis el extra no se vuelve a bajar (se actualiza solo cuando cambia).
+// Se firma con el mismo certificado que Jarvis: solo Jarvis puede usarla (permiso de firma).
+apply plugin: 'com.android.application'
+
+android {
+    namespace = "ar.jsolares.jarvis.descargas"
+    compileSdk = rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId "ar.jsolares.jarvis.descargas"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        // Subir SOLO cuando cambie el extra (Jarvis pide actualizarlo si tiene una versión más vieja que la que necesita).
+        versionCode 1
+        versionName "1"
+        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_21
+        targetCompatibility JavaVersion.VERSION_21
+    }
+    // yt-dlp (Python) necesita sus librerías nativas descomprimidas para poder ejecutarlas.
+    packaging { jniLibs { useLegacyPackaging = true } }
+    signingConfigs {
+        release {
+            if (System.getenv("JARVIS_KEYSTORE")) {
+                storeFile file(System.getenv("JARVIS_KEYSTORE"))
+                storePassword System.getenv("JARVIS_KEYSTORE_PASS")
+                keyAlias System.getenv("JARVIS_KEY_ALIAS") ?: "jarvis"
+                keyPassword System.getenv("JARVIS_KEYSTORE_PASS")
+            }
+        }
+    }
+    buildTypes {
+        release {
+            if (System.getenv("JARVIS_KEYSTORE")) signingConfig signingConfigs.release
+            minifyEnabled false
+        }
+    }
+}
+
+dependencies {
+    implementation "io.github.junkfood02.youtubedl-android:library:0.17.4"
+    implementation "io.github.junkfood02.youtubedl-android:ffmpeg:0.17.4"
+}

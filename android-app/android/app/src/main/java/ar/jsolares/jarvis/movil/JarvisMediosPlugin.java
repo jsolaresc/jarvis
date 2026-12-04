@@ -1,6 +1,15 @@
 package ar.jsolares.jarvis.movil;
 
 import android.app.Activity;
+import android.content.ComponentName;
+import android.content.ServiceConnection;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.IBinder;
+import android.os.Message;
+import android.os.Messenger;
 import android.content.Intent;
 import android.database.Cursor;
 import android.media.MediaMetadataRetriever;
@@ -31,30 +40,26 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
-import com.yausername.ffmpeg.FFmpeg;
-import com.yausername.youtubedl_android.YoutubeDL;
-import com.yausername.youtubedl_android.YoutubeDLRequest;
 
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-
-import kotlin.Unit;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.HashMap;
+import java.util.Map;
 
 /**
  * Lo que el celular hace solo, sin la PC:
  * - Editar videos (recortar, 9:16 o 1:1 con encuadre, velocidad, sin sonido) con Media3 Transformer, del propio teléfono.
- * - Descargar videos y audios con yt-dlp (youtubedl-android), directo al celular.
+ * - Descargar videos y audios con yt-dlp, directo al celular, a través del extra "Jarvis Descargas" (app aparte, opcional).
  * Los resultados quedan en la carpeta de trabajo de la app (cache/trabajo) y la app web los lee por
  * https://localhost/trabajo/&lt;nombre&gt; (ver JarvisWebViewClient), para guardarlos entre sus archivos.
  */
 @CapacitorPlugin(name = "JarvisMedios")
 public class JarvisMediosPlugin extends Plugin {
-    private static final ExecutorService DESCARGAS = Executors.newSingleThreadExecutor();
-    private static volatile boolean ytdlListo = false;
     private final Handler principal = new Handler(Looper.getMainLooper());
 
     static File carpetaTrabajo(android.content.Context c) {
@@ -204,96 +209,155 @@ public class JarvisMediosPlugin extends Plugin {
         call.resolve();
     }
 
-    // ---------- Descargar con yt-dlp en el celular ----------
-    private void prepararYtdl() throws Exception {
-        if (ytdlListo) return;
-        YoutubeDL.getInstance().init(getContext().getApplicationContext());
-        FFmpeg.getInstance().init(getContext().getApplicationContext());
-        ytdlListo = true;
+    // ---------- Descargar con yt-dlp en el celular: el extra "Jarvis Descargas" ----------
+    // Es otra app (sin ícono) con yt-dlp y ffmpeg, firmada igual que Jarvis. Jarvis se conecta a su servicio y le pide
+    // descargas por mensajes; el archivo terminado se lee por su ContentProvider. Si no está instalada, se ofrece instalarla.
+    static final String EXTRA = "ar.jsolares.jarvis.descargas";
+    static final int EXTRA_VERSION_MINIMA = 1; // subir junto con el versionCode del módulo :descargas cuando cambie
+    private Messenger servicio;
+    private boolean conectando = false;
+    private final List<Message> pendientes = new ArrayList<>();
+    private final Map<String, PluginCall> llamadas = new HashMap<>();
+
+    private int versionExtra() {
+        try {
+            PackageInfo i = getContext().getPackageManager().getPackageInfo(EXTRA, 0);
+            return (int) (Build.VERSION.SDK_INT >= 28 ? i.getLongVersionCode() : i.versionCode);
+        } catch (PackageManager.NameNotFoundException e) { return 0; }
+    }
+
+    @PluginMethod
+    public void extraEstado(PluginCall call) {
+        int v = versionExtra();
+        JSObject r = new JSObject();
+        r.put("instalado", v > 0);
+        r.put("version", v);
+        r.put("viejo", v > 0 && v < EXTRA_VERSION_MINIMA);
+        call.resolve(r);
+    }
+
+    private final Messenger respuestas = new Messenger(new Handler(Looper.getMainLooper()) {
+        @Override public void handleMessage(Message m) {
+            Bundle d = m.getData();
+            String id = d.getString("id", "");
+            switch (m.what) {
+                case 10: notifyListeners("ytdlProgreso", new JSObject().put("id", id).put("pct", d.getFloat("pct", 0)).put("linea", d.getString("linea", ""))); break;
+                case 11: { PluginCall c = llamadas.remove(id); if (c != null) traerDelExtra(c, d); break; }
+                case 12: { PluginCall c = llamadas.remove(id); if (c != null) c.reject(d.getString("error", "No se pudo.")); break; }
+                case 13: { PluginCall c = llamadas.remove(id); if (c != null) c.resolve(new JSObject().put("estado", d.getString("estado", "ok"))); break; }
+                default: break;
+            }
+        }
+    });
+
+    private final ServiceConnection conexion = new ServiceConnection() {
+        @Override public void onServiceConnected(ComponentName n, IBinder b) {
+            servicio = new Messenger(b); conectando = false;
+            for (Message m : pendientes) mandar(m);
+            pendientes.clear();
+        }
+        @Override public void onServiceDisconnected(ComponentName n) {
+            servicio = null;
+            for (PluginCall c : llamadas.values()) c.reject("El extra de descargas se cerró. Probá de nuevo.");
+            llamadas.clear();
+        }
+    };
+
+    private void mandar(Message m) {
+        if (servicio == null) {
+            pendientes.add(m);
+            if (!conectando) {
+                conectando = true;
+                Intent i = new Intent().setClassName(EXTRA, EXTRA + ".DescargasService");
+                boolean ok = false;
+                try { ok = getContext().bindService(i, conexion, android.content.Context.BIND_AUTO_CREATE | android.content.Context.BIND_IMPORTANT); } catch (SecurityException ignorada) { }
+                if (!ok) {
+                    conectando = false; pendientes.clear();
+                    for (PluginCall c : llamadas.values()) c.reject("Falta el extra de descargas.", "SIN_EXTRA");
+                    llamadas.clear();
+                }
+            }
+            return;
+        }
+        m.replyTo = respuestas;
+        try { servicio.send(m); } catch (Exception e) { servicio = null; pendientes.add(m); }
+    }
+
+    private boolean hayExtra(PluginCall call) {
+        int v = versionExtra();
+        if (v == 0) { call.reject("Falta el extra de descargas.", "SIN_EXTRA"); return false; }
+        if (v < EXTRA_VERSION_MINIMA) { call.reject("Hay que actualizar el extra de descargas.", "EXTRA_VIEJO"); return false; }
+        return true;
+    }
+
+    private void pedirAlExtra(PluginCall call, int que, String id, Bundle d) {
+        llamadas.put(id, call);
+        d.putString("id", id);
+        Message m = Message.obtain(null, que);
+        m.setData(d);
+        m.replyTo = respuestas;
+        mandar(m);
+    }
+
+    // El archivo listo en el extra se copia a la carpeta de trabajo de Jarvis (la app lo lee de ahí) y se borra del extra.
+    private void traerDelExtra(PluginCall call, Bundle d) {
+        final String archivo = d.getString("archivo", "");
+        final String nombre = d.getString("nombre", archivo);
+        new Thread(() -> {
+            Uri u = Uri.parse("content://" + EXTRA + ".archivos/" + Uri.encode(archivo));
+            File destino = new File(carpetaTrabajo(getContext()), archivo);
+            try (InputStream in = getContext().getContentResolver().openInputStream(u); OutputStream out = new FileOutputStream(destino)) {
+                byte[] buf = new byte[256 * 1024];
+                for (int k; (k = in.read(buf)) > 0; ) out.write(buf, 0, k);
+                getContext().getContentResolver().delete(u, null, null);
+                JSObject r = new JSObject();
+                r.put("temp", destino.getName());
+                r.put("nombre", nombre);
+                r.put("bytes", destino.length());
+                call.resolve(r);
+            } catch (Exception e) {
+                destino.delete();
+                call.reject("No pude traer lo que bajó el extra: " + e.getMessage());
+            }
+        }).start();
     }
 
     @PluginMethod
     public void ytdlDescargar(PluginCall call) {
-        final String url = call.getString("url", "");
+        if (!hayExtra(call)) return;
+        String url = call.getString("url", "");
         if (!url.startsWith("https://") && !url.startsWith("http://")) { call.reject("Ese link no sirve."); return; }
-        final String modo = "audio".equals(call.getString("modo", "video")) ? "audio" : "video";
-        final String calidad = call.getString("calidad", "1080").replaceAll("[^0-9]", "");
-        final String id = call.getString("id", UUID.randomUUID().toString());
-        DESCARGAS.execute(() -> {
-            File carpeta = new File(carpetaTrabajo(getContext()), "ytdl-" + id);
-            try {
-                notifyListeners("ytdlProgreso", new JSObject().put("id", id).put("pct", 0).put("linea", "Preparando…"));
-                prepararYtdl();
-                carpeta.mkdirs();
-                YoutubeDLRequest r = new YoutubeDLRequest(url);
-                r.addOption("--no-playlist");
-                r.addOption("--no-mtime");
-                r.addOption("-o", carpeta.getAbsolutePath() + "/%(title).90B.%(ext)s");
-                if ("audio".equals(modo)) {
-                    r.addOption("-x");
-                    r.addOption("--audio-format", "mp3");
-                    r.addOption("--audio-quality", "0");
-                } else {
-                    String h = calidad.isEmpty() ? "1080" : calidad;
-                    r.addOption("-f", "bv*[height<=" + h + "][ext=mp4]+ba[ext=m4a]/b[height<=" + h + "][ext=mp4]/bv*[height<=" + h + "]+ba/b");
-                    r.addOption("--merge-output-format", "mp4");
-                }
-                YoutubeDL.getInstance().execute(r, id, false, (Float pct, Long eta, String linea) -> {
-                    notifyListeners("ytdlProgreso", new JSObject().put("id", id).put("pct", pct == null ? 0 : pct).put("linea", linea == null ? "" : linea));
-                    return Unit.INSTANCE;
-                });
-                File[] hechos = carpeta.listFiles();
-                File elegido = null;
-                if (hechos != null) for (File f : hechos) if (f.isFile() && !f.getName().endsWith(".part") && (elegido == null || f.length() > elegido.length())) elegido = f;
-                if (elegido == null) throw new Exception("yt-dlp terminó sin archivo.");
-                // A la carpeta de trabajo, con un nombre sin carpetas, para que la app lo lea.
-                File destino = new File(carpetaTrabajo(getContext()), "ytdl-" + id + "-" + elegido.getName());
-                if (!elegido.renameTo(destino)) destino = elegido;
-                borrar(carpeta);
-                JSObject res = new JSObject();
-                res.put("temp", destino.getName());
-                res.put("nombre", elegido.getName());
-                res.put("bytes", destino.length());
-                call.resolve(res);
-            } catch (YoutubeDL.CanceledException e) {
-                borrar(carpeta);
-                call.reject("Cancelada.", "CANCELADA");
-            } catch (Throwable e) {
-                borrar(carpeta);
-                String m = e.getMessage() == null ? e.toString() : e.getMessage();
-                // yt-dlp devuelve todo su error: alcanza con la última línea que diga ERROR.
-                String corto = m;
-                for (String l : m.split("\n")) if (l.contains("ERROR")) corto = l.replace("ERROR:", "").trim();
-                call.reject(corto.length() > 300 ? corto.substring(0, 300) : corto);
-            }
-        });
-    }
-
-    private static void borrar(File f) {
-        if (f == null || !f.exists()) return;
-        File[] l = f.listFiles();
-        if (l != null) for (File x : l) borrar(x);
-        f.delete();
+        Bundle d = new Bundle();
+        d.putString("url", url);
+        d.putString("modo", "audio".equals(call.getString("modo", "video")) ? "audio" : "video");
+        d.putString("calidad", call.getString("calidad", "1080"));
+        pedirAlExtra(call, 1, call.getString("id", UUID.randomUUID().toString()), d);
     }
 
     @PluginMethod
     public void ytdlCancelar(PluginCall call) {
-        try { YoutubeDL.getInstance().destroyProcessById(call.getString("id", "")); } catch (Exception ignorada) { }
+        if (versionExtra() > 0) { Bundle d = new Bundle(); d.putString("id", call.getString("id", "")); Message m = Message.obtain(null, 2); m.setData(d); mandar(m); }
         call.resolve();
     }
 
     @PluginMethod
     public void ytdlActualizar(PluginCall call) {
-        DESCARGAS.execute(() -> {
-            try {
-                prepararYtdl();
-                YoutubeDL.UpdateStatus s = YoutubeDL.getInstance().updateYoutubeDL(getContext().getApplicationContext(), YoutubeDL.UpdateChannel._STABLE);
-                JSObject res = new JSObject();
-                res.put("estado", s == YoutubeDL.UpdateStatus.DONE ? "actualizado" : "al_dia");
-                call.resolve(res);
-            } catch (Throwable e) {
-                call.reject("No pude actualizar yt-dlp: " + e.getMessage());
-            }
-        });
+        if (!hayExtra(call)) return;
+        pedirAlExtra(call, 3, UUID.randomUUID().toString(), new Bundle());
+    }
+
+    // Quitar el extra: abre la pantalla de Android para desinstalarlo.
+    @PluginMethod
+    public void extraQuitar(PluginCall call) {
+        Intent i = new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + EXTRA));
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        getContext().startActivity(i);
+        call.resolve();
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        if (servicio != null || conectando) { try { getContext().unbindService(conexion); } catch (Exception ignorada) { } }
+        servicio = null;
     }
 }
