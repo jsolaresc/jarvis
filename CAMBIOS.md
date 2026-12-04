@@ -2,6 +2,23 @@
 
 Cada Release de GitHub toma de acá la sección de su versión. Al subir de versión, sumar la sección nueva arriba de todo.
 
+## 1.1.21
+
+**Jarvis en el celular, también sin la PC**
+- **Entiende pedidos aunque la PC esté apagada**: usa tus claves gratuitas de IA (las comparte la PC; se puede apagar en Ajustes → Celular). Abre apps y links, deja armado un WhatsApp, llama, pone alarmas, temporizadores y recordatorios, dice el clima, busca música, baja videos y hace tus rutinas. Lo que solo puede hacer la PC queda en la fila hasta que vuelva.
+- **Rutinas del celular**: al crear una rutina elegís si corre en la PC o en el celular. Las del celular andan sin la PC y pueden pedirle cosas a la PC.
+- **Descargas al celular sin la PC**: con el extra opcional "Jarvis Descargas" (yt-dlp y ffmpeg, se instala una vez desde la app y no se vuelve a bajar al actualizar). "En la PC" sigue igual. Desde Descargas de la PC también podés mandar algo a bajar al celular.
+- **Editar videos en el celular**: recortar, 9:16 o 1:1 con encuadre, velocidad y sin sonido, con cualquier video del teléfono.
+- **Editar clips de la PC desde el celular**: además de recortar, formato, velocidad, reemplazar el original, mandar el recorte por WhatsApp y cambiarle el nombre.
+- **Avisos del celular en la PC**: lo que avisan las apps del celular aparece en el notch (sin repetir WhatsApp).
+- **Avisos del sistema en el Inicio del celular**: Jarvis nuevo para instalar o yt-dlp viejo, con su botón.
+- El widget **Descargar** es más claro: un botón para bajar y dos selectores (Video/Audio, Al celular/En la PC).
+
+**Arreglos**
+- Bajar "al celular" desde afuera de casa daba error 502.
+- Si escucha ruido o una charla de fondo, se apaga sin despedirse.
+- La palabra clave clásica pide confirmación antes de despertar a Jarvis: se activa mucho menos sola.
+
 ## 1.1.20
 
 **Actualizaciones**
