@@ -3304,6 +3304,13 @@ prueba('estado de la PC: cada medida se lee en % o en GB, y un widget viejo mues
   assert.strictEqual(MEDIDAS.temp.corto, 'Temp. GPU'); assert.strictEqual(MEDIDAS.gpu.corto, 'GPU');
 });
 
+prueba('ruido en inglés y letras sueltas no son pedidos; solo se despide si lo despedís', () => {
+  const c = require('../src/main/comandos');
+  for (const t of ["Yeah, that's that.", 'Yeah, that was that.', 'Okay.', 'A', 'A C that']) assert.ok(c.esRuido(c.limpiar(t)), t);
+  for (const t of ['a las 5', '5', 'y', 'poné música', 'qué hora es']) assert.ok(!c.esRuido(c.limpiar(t)), t);
+  assert.ok(!c.esDespedida("Yeah, that's that.")); assert.ok(c.esDespedida('chau Jarvis, gracias')); assert.ok(c.esDespedida('eso es todo'));
+});
+
 prueba('si el modelo escribe la herramienta como texto (en vez de llamarla), se toma como llamada y no se muestra', () => {
   const { llamadasEnTexto } = require('../src/main/pensar');
   const n = new Set(['terminar_conversacion', 'controlar_musica', 'abrir']);

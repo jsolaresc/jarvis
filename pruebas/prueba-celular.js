@@ -47,6 +47,10 @@ celular.configurar({
   accion: async (b, q) => { hecho.push(['accion', b.tipo, q.id]); return `Hecho ${b.tipo}`; },
   estado: () => ({ pc: 'Jarvis', modo: 'normal', rutinas: [{ id: 'r1', nombre: 'Modo juego' }] }),
   archivos: () => [{ archivo: clipFalso, nombre: 'clip.mp4', tipo: 'clip', carpeta: 'Valheim', bytes: 5000, fecha: Date.now() }, { archivo: audioFalso, nombre: 'tema.mp3', tipo: 'audio', carpeta: 'Audio', bytes: 300, fecha: Date.now() - 1000 }],
+  recortar: async (a, t) => { hecho.push(['recortar', path.basename(a), t.desde, t.hasta, t.reemplazar, JSON.stringify(t.edicion)]); return 'Recortado'; },
+  enviarRecorte: async (a, t, c) => { hecho.push(['enviarRecorte', path.basename(a), c, JSON.stringify(t.edicion)]); return `Recorte a ${c}`; },
+  renombrarClip: (a, n) => { hecho.push(['renombrar', path.basename(a), n]); return path.join(path.dirname(a), `${n}.mp4`); },
+  notificacionDelCelular: (n, q) => { hecho.push(['noti', n.app, n.titulo, n.texto, q.id]); return 'avisar'; },
   miniatura: async () => `data:image/jpeg;base64,${Buffer.from('jpg-de-mentira').toString('base64')}`,
   enviarArchivo: async (a, c) => { hecho.push(['enviarArchivo', path.basename(a), c, fs.existsSync(a) ? fs.readFileSync(a).length : -1]); return `Mandado a ${c}`; },
   // yt-dlp de mentira: "baja" al toque a la carpeta pedida.
@@ -230,6 +234,30 @@ prueba('clips: lista con enlaces propios, video por partes y miniatura', async (
   assert.strictEqual((await pedir('/api/clips/enviar', { metodo: 'POST', token, cuerpo: { id: 'nada', contacto: 'Tomi' } })).status, 404);
   base.clipVer = c.ver;
   pruebas.verClip = c.ver;
+});
+
+prueba('editar clips desde el celular: recortar con formato y velocidad, reemplazar, mandar el recorte y renombrar', async () => {
+  const { dato } = await jsonDe(await pedir('/api/clips', { token }));
+  const id = dato.clips[0].id;
+  hecho.length = 0;
+  const r1 = await jsonDe(await pedir('/api/archivos/recortar', { metodo: 'POST', token, cuerpo: { id, desde: 1, hasta: 4, reemplazar: true, edicion: { formato: 'vertical', encuadre: 0.3, velocidad: 2, quitar: [[1, 2]] } } }));
+  assert.strictEqual(r1.dato.texto, 'Recortado');
+  assert.deepStrictEqual(hecho[0], ['recortar', 'clip.mp4', 1, 4, true, JSON.stringify({ formato: 'vertical', encuadre: 0.3, velocidad: 2 })], 'solo pasa lo permitido');
+  const r2 = await jsonDe(await pedir('/api/archivos/recortar', { metodo: 'POST', token, cuerpo: { id, desde: 0, hasta: 2, contacto: 'Nico' } }));
+  assert.strictEqual(r2.dato.texto, 'Recorte a Nico');
+  assert.strictEqual((await pedir('/api/archivos/recortar', { metodo: 'POST', token, cuerpo: { id, desde: 0, hasta: 0.2 } })).status, 400);
+  const r3 = await jsonDe(await pedir('/api/archivos/renombrar', { metodo: 'POST', token, cuerpo: { id, nombre: 'Ace en Inferno' } }));
+  assert.ok(/Ace en Inferno/.test(r3.dato.texto));
+  assert.strictEqual((await pedir('/api/archivos/renombrar', { metodo: 'POST', token, cuerpo: { id: 'nada', nombre: 'x' } })).status, 404);
+});
+
+prueba('avisos del celular en la PC: llegan con la app y lo que dice', async () => {
+  hecho.length = 0;
+  const r = await jsonDe(await pedir('/api/notificaciones', { metodo: 'POST', token, cuerpo: { app: 'Mercado Pago', titulo: 'Te transfirieron', texto: '$ 1.000' } }));
+  assert.deepStrictEqual([r.status, r.dato.accion], [200, 'avisar']);
+  assert.deepStrictEqual(hecho[0].slice(0, 4), ['noti', 'Mercado Pago', 'Te transfirieron', '$ 1.000']);
+  assert.strictEqual((await pedir('/api/notificaciones', { metodo: 'POST', token, cuerpo: { app: '' } })).status, 400);
+  assert.strictEqual((await pedir('/api/notificaciones', { metodo: 'POST', cuerpo: { app: 'X', texto: 'y' } })).status, 401, 'sin token, nada');
 });
 
 prueba('archivos de la PC: clips y audios, con enlaces y sin rutas', async () => {

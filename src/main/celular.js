@@ -198,6 +198,14 @@ function buscarTelefono(accion = 'empezar') {
 
 // ---------- Archivos que la app puede ver (clips): enlaces de un solo dueño y con vencimiento ----------
 const enlaces = new Map(); // código -> { archivo, id, vence }
+// Lo que el editor del celular puede pedir: formato (con su encuadre) y velocidad. Lo demás se ignora.
+function edicionDe(x) {
+  const o = x && typeof x === 'object' ? x : {};
+  const ed = {};
+  if (['vertical', 'cuadrado'].includes(o.formato)) { ed.formato = o.formato; const enc = Number(o.encuadre); ed.encuadre = Number.isFinite(enc) ? Math.max(0, Math.min(1, enc)) : 0.5; }
+  if ([0.5, 0.75, 1.25, 1.5, 2].includes(Number(o.velocidad))) ed.velocidad = Number(o.velocidad);
+  return ed;
+}
 function enlazar(archivo, id) {
   const c = crypto.randomBytes(12).toString('hex');
   enlaces.set(c, { archivo, id, vence: Date.now() + 3 * 3600000 });
@@ -466,10 +474,32 @@ async function atender(req, res, { casa = false } = {}) {
       if (!e || e.id !== yo.id) throw conCodigo(404, 'Ese archivo ya no está en la lista: actualizala.');
       const desde = Number(b.desde); const hasta = Number(b.hasta);
       if (!Number.isFinite(desde) || !Number.isFinite(hasta) || hasta - desde < 0.5) throw conCodigo(400, 'Elegí un tramo de al menos medio segundo.');
-      json(res, 200, { texto: String(await puente.recortar(e.archivo, { desde, hasta }) || 'Listo.') });
+      const edicion = edicionDe(b.edicion);
+      if (b.contacto !== undefined) {
+        const contacto = String(b.contacto || '').trim().slice(0, 80);
+        json(res, 200, { texto: String(await puente.enviarRecorte(e.archivo, { desde, hasta, edicion }, contacto) || 'Listo.') });
+        return;
+      }
+      json(res, 200, { texto: String(await puente.recortar(e.archivo, { desde, hasta, reemplazar: b.reemplazar === true, edicion }) || 'Listo.') });
+      return;
+    }
+    if (ruta === '/api/archivos/renombrar' && metodo === 'POST') {
+      const b = await leerCuerpo(req);
+      const e = enlace(b.id);
+      if (!e || e.id !== yo.id) throw conCodigo(404, 'Ese archivo ya no está en la lista: actualizala.');
+      const nuevo = puente.renombrarClip(e.archivo, String(b.nombre || '').slice(0, 120));
+      json(res, 200, { texto: `Listo: ahora se llama "${path.basename(nuevo)}".` });
       return;
     }
     // Descargar con yt-dlp en la PC: para dejarlo en la PC o para que el celular se lo lleve.
+    // Una notificación del celular (la manda la app de Android si prendiste "Avisos del celular en la PC").
+    if (ruta === '/api/notificaciones' && metodo === 'POST') {
+      const b = await leerCuerpo(req);
+      const app = String(b.app || '').trim().slice(0, 60); const titulo = String(b.titulo || '').trim().slice(0, 120); const texto = String(b.texto || '').trim().slice(0, 300);
+      if (!app || (!titulo && !texto)) throw conCodigo(400, 'Falta qué app y qué dice.');
+      json(res, 200, { accion: puente.notificacionDelCelular({ app, paquete: String(b.paquete || '').slice(0, 120), titulo, texto }, { id: yo.id, nombre: yo.nombre }) || 'callar' });
+      return;
+    }
     if (ruta === '/api/descargas' && metodo === 'POST') {
       const b = await leerCuerpo(req);
       const url = String(b.url || '').trim().slice(0, 2000);
@@ -759,7 +789,7 @@ async function despublicarDeTailscale(httpsPuerto = 443) {
 }
 
 module.exports = {
-  configurar, iniciar, detener, puerto, publicar, buscarTelefono, atentosAhora, iniciarCasa, detenerCasa, puertoCasa, ipsCasa, idPC, PUERTO_CASA,
+  edicionDe, configurar, iniciar, detener, puerto, publicar, buscarTelefono, atentosAhora, iniciarCasa, detenerCasa, puertoCasa, ipsCasa, idPC, PUERTO_CASA,
   nuevoCodigo, cancelarCodigo, codigoVigente, vincular, revocar, renombrar, dispositivos: publicos,
   estadoTailscale, publicarEnTailscale, despublicarDeTailscale, comandoServe,
   limpiarTemporales, TEMP_DESCARGAS, TEMP_SUBIDAS, _nombreSubido: nombreSubido, _anfitrionValido: anfitrionValido, _anfitrionCasa: anfitrionCasa, _esPrivada: esPrivada, _hashDe: hashDe, PUERTO,

@@ -107,7 +107,7 @@ export class Voz {
           if (this.config.palabraClave && confianza >= this.config.umbral && Date.now() > this.ignorarHasta && !this.transmitir) {
             this.ignorarHasta = Date.now() + 2500;
             this.despiertaHasta = Date.now() + 4000;
-            this.eventos.alDespertar();
+            this.eventos.alDespertar(confianza);
           }
         }
       } catch (e) { console.error(e); } finally { this.atraso--; }

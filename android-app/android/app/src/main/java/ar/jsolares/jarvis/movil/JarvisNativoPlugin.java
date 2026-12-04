@@ -420,15 +420,91 @@ public class JarvisNativoPlugin extends Plugin {
     @PluginMethod
     public void abrir(PluginCall call) {
         String url = call.getString("url", "");
-        if (!url.startsWith("https://")) { call.reject("Solo enlaces https."); return; }
+        // Links web y los de las rutinas del celular: llamar, mapas, mail, SMS, WhatsApp, Spotify.
+        if (!url.matches("^(https://|tel:|geo:|mailto:|sms:|smsto:|whatsapp://|spotify:).*")) { call.reject("Ese tipo de enlace no se puede abrir."); return; }
         try {
             Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             getContext().startActivity(i);
             call.resolve();
         } catch (ActivityNotFoundException e) {
-            call.reject("No hay ningún navegador para abrirlo.");
+            call.reject("No hay ninguna app para abrirlo.");
         }
+    }
+
+    // ---- Avisos del celular en la PC ----
+    @PluginMethod
+    public void notisPC(PluginCall call) {
+        android.content.SharedPreferences p = Avisos.prefs(getContext());
+        android.content.SharedPreferences.Editor e = p.edit();
+        if (call.hasOption("activo")) e.putBoolean("notisPC", Boolean.TRUE.equals(call.getBoolean("activo", false)));
+        if (call.hasOption("excluir")) e.putString("notisExcluir", call.getString("excluir", "com.whatsapp,com.whatsapp.w4b"));
+        e.apply();
+        String habilitados = android.provider.Settings.Secure.getString(getContext().getContentResolver(), "enabled_notification_listeners");
+        JSObject res = new JSObject();
+        res.put("activo", p.getBoolean("notisPC", false));
+        res.put("permiso", habilitados != null && habilitados.contains(getContext().getPackageName()));
+        res.put("excluir", p.getString("notisExcluir", "com.whatsapp,com.whatsapp.w4b"));
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void notisPermiso(PluginCall call) {
+        Intent i = new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS");
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try { getContext().startActivity(i); call.resolve(); }
+        catch (ActivityNotFoundException ex) { call.reject("No pude abrir el ajuste. Buscalo en Ajustes → Notificaciones → Acceso a notificaciones."); }
+    }
+
+    // ---- Rutinas del celular: apps instaladas, abrir una, alarma y temporizador (sin la PC) ----
+    @PluginMethod
+    public void apps(PluginCall call) {
+        PackageManager pm = getContext().getPackageManager();
+        Intent i = new Intent(Intent.ACTION_MAIN);
+        i.addCategory(Intent.CATEGORY_LAUNCHER);
+        JSONArray lista = new JSONArray();
+        for (android.content.pm.ResolveInfo r : pm.queryIntentActivities(i, 0)) {
+            try {
+                JSONObject o = new JSONObject();
+                o.put("nombre", String.valueOf(r.loadLabel(pm)));
+                o.put("paquete", r.activityInfo.packageName);
+                lista.put(o);
+            } catch (Exception ignorada) { }
+        }
+        JSObject res = new JSObject();
+        res.put("apps", lista);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void abrirApp(PluginCall call) {
+        String paquete = call.getString("paquete", "");
+        Intent i = paquete.isEmpty() ? null : getContext().getPackageManager().getLaunchIntentForPackage(paquete);
+        if (i == null) { call.reject("Esa app no está instalada."); return; }
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        getContext().startActivity(i);
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void alarma(PluginCall call) {
+        Intent i;
+        int segundos = call.getInt("segundos", 0);
+        if (segundos > 0) {
+            i = new Intent(android.provider.AlarmClock.ACTION_SET_TIMER)
+                .putExtra(android.provider.AlarmClock.EXTRA_LENGTH, segundos)
+                .putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, true);
+        } else {
+            i = new Intent(android.provider.AlarmClock.ACTION_SET_ALARM)
+                .putExtra(android.provider.AlarmClock.EXTRA_HOUR, call.getInt("hora", 7))
+                .putExtra(android.provider.AlarmClock.EXTRA_MINUTES, call.getInt("minutos", 0))
+                .putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, true);
+        }
+        String texto = call.getString("texto", "");
+        if (!texto.isEmpty()) i.putExtra(android.provider.AlarmClock.EXTRA_MESSAGE, texto);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try { getContext().startActivity(i); call.resolve(); }
+        catch (ActivityNotFoundException e) { call.reject("No hay app de reloj para eso."); }
     }
 
     private static String limpiarNombre(String n) {

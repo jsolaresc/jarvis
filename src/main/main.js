@@ -691,7 +691,14 @@ async function hablar() {
   await cerebro.activar();
 }
 
-ipcMain.on('voz:despertar', () => { if (!cerebro.activa()) cerebro.activar({ porPalabraClave: true }); });
+// El detector clásico es un modelo en inglés: con una charla o un video de fondo se dispara solo. Si la transcripción está
+// prendida, solo despierta directo cuando está muy seguro; si no, queda como pista y la frase tiene que sonar a "Jarvis".
+ipcMain.on('voz:despertar', (_e, confianza) => {
+  if (cerebro.activa()) return;
+  const c = Number(confianza);
+  if (leerConfig().voz.porTranscripcion && Number.isFinite(c) && c < 0.85) { cerebro.pista(c); return; }
+  cerebro.activar({ porPalabraClave: true });
+});
 ipcMain.on('voz:audio', (_e, pcm) => cerebro.audio(pcm));
 ipcMain.on('voz:vigilia', (_e, pcm) => cerebro.vigilia(pcm)); // audio de cuando nadie lo llamó: para oír su nombre
 ipcMain.on('voz:pista', (_e, valor) => cerebro.pista(valor)); // el detector clásico notó algo, sin llegar a despertarse
@@ -1368,7 +1375,9 @@ async function inicioParaCelular() {
   const clima = c.ciudad ? await require('./internet').climaDatos(c.ciudad).catch((e) => ({ error: e.message })) : { sinCiudad: true };
   const lista = notas.listar().slice().sort((a, b) => (Number(!!(b.cuando && !b.avisada)) - Number(!!(a.cuando && !a.avisada))) || (b.creada - a.creada)).slice(0, 6)
     .map((n) => ({ id: n.id, texto: n.texto, cuando: n.cuando || null, avisada: !!n.avisada }));
-  return { clima, agenda: calendario.proximos(3), notas: lista };
+  // Avisos del sistema (Jarvis nuevo listo, yt-dlp viejo, algo que no se pudo instalar): también arriba del Inicio del celular.
+  const sistema = (await avisosDelSistema().catch(() => [])).map(({ id, tono, titulo, texto, accion }) => ({ id, tono, titulo, texto, accion: accion && PARA_CELULAR.has(accion.canal) ? accion : null }));
+  return { clima, agenda: calendario.proximos(3), notas: lista, sistema };
 }
 // Lo que el celular avisa como notificación (si en Ajustes → Celular se eligió avisar ahí): recordatorios y eventos de las próximas 48 h.
 function avisosParaCelular() {
@@ -1394,6 +1403,7 @@ const PARA_CELULAR = new Set([
   'rutinas:leer', 'rutinas:guardar', 'rutinas:opciones', 'rutina:ejecutar',
   'historial:leer', 'historial:borrar', 'historial:limpiar', 'historial:repetir', 'historial:aRutina',
   'pc:estado', 'camara:vigilar',
+  'avisos:sistema', 'componentes:actualizar', 'actualizacion:instalar',
 ]);
 async function pcParaCelular(canal, args, quien) {
   if (!PARA_CELULAR.has(canal) || !canales.has(canal)) throw Object.assign(new Error('Eso no se puede hacer desde el celular.'), { status: 403 });
@@ -1404,6 +1414,8 @@ async function pcParaCelular(canal, args, quien) {
       throw Object.assign(new Error('Esas rutinas no tienen el formato esperado.'), { status: 400 });
   }
   if (canal === 'rutina:ejecutar') return correrRutina(String(datos[0] || ''), 'celular');
+  if (canal === 'componentes:actualizar' && datos[0] !== 'ytdlp') throw Object.assign(new Error('Eso se actualiza desde la PC.'), { status: 403 });
+  if (canal === 'actualizacion:instalar') historial.anotar(`Actualización pedida desde ${quien && quien.nombre ? quien.nombre : 'el celular'}.`);
   const r = await canales.get(canal)(...datos);
   const abierto = ajustes && !ajustes.isDestroyed();
   if (canal === 'rutinas:guardar' && abierto) ajustes.webContents.send('rutinas-celular', leerRutinas());
@@ -1583,11 +1595,33 @@ celular.configurar({
   recortar: async (archivo, t) => {
     const entrada = historial.empezar(`Recortar ${path.basename(archivo)} (desde el celular)`, 'celular');
     try {
-      const r = await clips.recortar(archivo, { desde: t.desde, hasta: t.hasta, reemplazar: false });
-      const dicho = `Listo: el recorte (${Math.round(r.segundos)} s) quedó en la PC como "${path.basename(r.archivo)}".`;
+      // El original reemplazado va a la Papelera de la PC (como en el editor de la PC): se puede recuperar.
+      const r = await clips.recortar(archivo, { desde: t.desde, hasta: t.hasta, reemplazar: !!t.reemplazar, edicion: t.edicion || {}, mandar: (ruta) => shell.trashItem(ruta) });
+      const dicho = t.reemplazar ? `Listo: el clip quedó editado (${Math.round(r.segundos)} s). El original está en la Papelera de la PC.` : `Listo: el recorte (${Math.round(r.segundos)} s) quedó en la PC como "${path.basename(r.archivo)}".`;
       historial.terminar(entrada, { respuesta: dicho, ok: true });
       return dicho;
     } catch (e) { historial.terminar(entrada, { respuesta: e.message, ok: false }); throw e; }
+  },
+  // Lo que avisa el celular: entra como cualquier otro aviso (origen 'celular'), con sus reglas, y no se repite lo mismo seguido.
+  notificacionDelCelular: (n, quien) => {
+    const clave = `celular|${n.paquete || n.app}|${n.titulo}|${n.texto}`;
+    if (notificaciones.pendientes('celular').some((x) => x.clave === clave)) return 'repetida';
+    return notificaciones.agregar({ origen: 'celular', de: n.titulo ? `${n.app} · ${n.titulo}` : n.app, texto: n.texto, clave, app: n.app, dispositivo: quien && quien.nombre });
+  },
+  enviarRecorte: async (archivo, t, contacto) => {
+    const para = contacto || leerConfig().clips.enviarA;
+    const entrada = historial.empezar(`Mandar un recorte de ${path.basename(archivo)} a ${para} (desde el celular)`, 'celular');
+    try {
+      await clips.enviarRecorte(archivo, { desde: t.desde, hasta: t.hasta, edicion: t.edicion || {} }, para, (c, mp4) => whatsapp.enviarVideo(c, mp4));
+      const dicho = `Listo: le mandé el recorte a ${para}.`;
+      historial.terminar(entrada, { respuesta: dicho, ok: true });
+      return dicho;
+    } catch (e) { historial.terminar(entrada, { respuesta: e.message, ok: false }); throw e; }
+  },
+  renombrarClip: (archivo, nombre) => {
+    const nuevo = clips.renombrar(archivo, nombre);
+    historial.anotar(`Renombró "${path.basename(archivo)}" a "${path.basename(nuevo)}" (desde el celular).`);
+    return nuevo;
   },
   enviarArchivo: async (archivo, contacto) => {
     const entrada = historial.empezar(`Mandar ${path.basename(archivo)} a ${contacto} (desde el celular)`, 'celular');

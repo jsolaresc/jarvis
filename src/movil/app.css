@@ -704,3 +704,24 @@ video { background: #000; }
 .buscar-tel b { font-size: 26px; }
 @keyframes latido { 50% { transform: scale(1.15); } }
 @media (prefers-reduced-motion: reduce) { .buscar-tel .ic { animation: none; } }
+
+/* Avisos de la PC arriba del Inicio */
+.avisos-sistema { display: grid; gap: 8px; margin: 0 0 12px; }
+.aviso-sis { display: flex; gap: 10px; align-items: center; padding: 12px; border-radius: 16px; background: var(--tarjeta); border: 1px solid var(--linea); }
+.aviso-sis.aviso { border-color: color-mix(in srgb, var(--ojo) 45%, transparent); }
+.aviso-sis.mal { border-color: color-mix(in srgb, var(--mal, #ff6b6b) 50%, transparent); }
+.aviso-sis .ic { color: var(--ojo); flex: none; display: grid; }
+.aviso-sis.mal .ic { color: var(--mal, #ff6b6b); }
+.aviso-sis .as-texto { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.aviso-sis .as-texto small { color: var(--tenue); font-size: 13px; }
+.aviso-sis .as-botones { display: flex; gap: 4px; align-items: center; flex: none; }
+.aviso-sis .icono { width: 32px; height: 32px; border-radius: 50%; border: 0; background: none; color: var(--tenue); }
+
+/* Editor de clips del celular */
+.recorte .rc-et { font-size: 13px; color: var(--tenue); margin-top: 6px; display: block; }
+.recorte .segmentado button { min-height: 36px; }
+.rc-mandar input { flex: 1; min-width: 0; }
+
+#lista-rutinas .r-grupo { list-style: none; font-size: 13px; color: var(--tenue); font-weight: 600; padding: 14px 4px 4px; border: 0; background: none; }
+
+.lista-apps { display: grid; gap: 4px; max-height: 55vh; overflow: auto; }

@@ -120,6 +120,7 @@ const CONFIG_DEFECTO = {
     whatsapp: { modo: 'elegidos', elegidos: [], silenciados: [], grupos: true }, // grupos: en modo "todo", incluir los grupos
     mail: { modo: 'elegidos', elegidos: [], silenciados: [], cuentas: {} }, // cuentas: { gmail: 'nada' | 'elegidos' | 'todo' } para que una cuenta se comporte distinto al resto ('' o ausente = como Mail)
     calendario: { modo: 'todo' }, // 'todo': los avisos de siempre de cada evento · 'elegidos': solo calendarios y eventos con avisos propios (o marcados "Avisar") · 'nada'
+    celular: { modo: 'todo' }, // lo que avisa el celular vinculado (sus apps), si en la app se prendió "Avisos del celular en la PC"
     nota: { modo: 'todo' }, // los recordatorios y notas con hora también son un aviso (sonido + ojos) hasta que los saques
     sonidos: { nota: 'campanita', calendario: 'campanita' }, // el sonido de cada tipo de aviso ('' = el general, 'ninguno' = mudo)
     sonido: '', // sonido general para todo lo que avisa ('' = ninguno); cada regla puede tener el suyo

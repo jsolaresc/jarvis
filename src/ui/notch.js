@@ -198,7 +198,7 @@ function mostrarBurbuja(texto, fijo = false) {
 
 // ---------- Voz ----------
 const voz = new Voz({
-  alDespertar: () => jarvis.enviar('voz:despertar'),
+  alDespertar: (confianza) => jarvis.enviar('voz:despertar', confianza),
   alNivel: nivel,
   alError: (texto) => mostrarBurbuja(texto),
 });
@@ -370,7 +370,7 @@ function pintarNovedades(e) {
   pastilla.setAttribute('aria-label', total ? `Hablar con ${config.nombre || 'Jarvis'}. ${total === 1 ? '1 novedad' : `${total} novedades`}` : `Hablar con ${config.nombre || 'Jarvis'}`);
   // [D27] Cada novedad con el ícono de dónde viene y la hora; el tacho, separado del renglón.
   const ICONO_ORIGEN = { whatsapp: 'whatsapp', mail: 'mail', calendario: 'calendario', nota: 'nota' };
-  const NOMBRE_ORIGEN = { whatsapp: 'WhatsApp', mail: 'Mail', calendario: 'Calendario', nota: 'Recordatorio' };
+  const NOMBRE_ORIGEN = { whatsapp: 'WhatsApp', mail: 'Mail', calendario: 'Calendario', nota: 'Recordatorio', celular: 'Celular' };
   const hora = (ms) => {
     if (!ms) return '';
     const d = new Date(ms); const min = Math.round((Date.now() - ms) / 60000);
@@ -443,7 +443,7 @@ $('avisos').addEventListener('click', (e) => {
   if (!e.target.closest('.cuerpo')) return;
   const g = (estado.avisos || []).find((x) => x.clave === fila.dataset.clave);
   if (!g) return;
-  if (g.origen === 'calendario') return; // un evento no se contesta: se borra con el tacho
+  if (g.origen === 'calendario' || g.origen === 'celular') return; // un evento o un aviso del celular no se contestan: se borran con el tacho
   if (g.origen === 'nota') { pedir('ajustes:abrir', 'notas'); return; } // un recordatorio se ve en Notas; se saca con el tacho
   if (g.origen === 'mail') { // un mail se abre en Chrome; los WhatsApp se contestan desde acá
     pedir('avisos:abrir', g.clave).then(() => mostrarBurbuja('Abriendo el mail en Chrome…')).catch((er) => mostrarBurbuja(er.message));

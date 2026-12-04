@@ -444,6 +444,7 @@ async function hasta(fn, ms = 20000, que = '') {
     await hasta(() => p.locator('#lista-rutinas li .abrir').count(), 8000, 'rutinas en el celular');
     const cuantasAntes = (await pcPide('rutinas:leer')).length;
     await p.click('#r-nueva');
+    await p.click('#catalogo button:has-text("En la PC")');
     await hasta(() => p.locator('#hoja-ed[open]').count(), 5000, 'editor de rutina');
     await p.fill('#ed-cuerpo input[aria-label="Nombre"]', 'Llegué a casa');
     await p.click('#ed-cuerpo button:has-text("Agregar paso")');
@@ -457,6 +458,24 @@ async function hasta(fn, ms = 20000, que = '') {
     await hasta(async () => (await pcPide('rutinas:leer')).length === cuantasAntes + 1, 8000, 'rutina nueva en la PC');
     const nuevaR = (await pcPide('rutinas:leer')).find((r) => r.nombre === 'Llegué a casa');
     assert.deepStrictEqual(nuevaR.pasos, [{ tipo: 'decir', texto: 'Bienvenida a casa' }, { tipo: 'esperar', segundos: 1 }]);
+    // Una rutina del celular: vive en el celular, dice algo y le pide a la PC una de sus rutinas.
+    await p.click('#r-nueva');
+    await p.click('#catalogo button:has-text("En este celular")');
+    await hasta(() => p.locator('#hoja-ed[open]').count(), 5000, 'editor de rutina del celular');
+    await p.fill('#ed-cuerpo input[aria-label="Nombre"]', 'Salgo');
+    await p.click('#ed-cuerpo button:has-text("Agregar paso")');
+    await p.selectOption('.paso-r select[aria-label^="Qué hace"]', 'decir');
+    await p.locator('.paso-r').nth(0).locator('input').fill('Chau casa');
+    await p.click('#ed-cuerpo button:has-text("Agregar paso")');
+    await p.locator('.paso-r').nth(1).locator('select[aria-label^="Qué hace"]').selectOption('rutina_pc');
+    await p.locator('.paso-r').nth(1).locator('select').nth(1).selectOption({ label: 'Llegué a casa' });
+    await p.click('#ed-botones button:has-text("Guardar")');
+    await hasta(() => p.locator('#lista-rutinas li:has-text("Salgo") button.principal').count(), 5000, 'rutina del celular en la lista');
+    const celu = await p.evaluate(() => JSON.parse(localStorage.getItem('jarvis.rutinas.celu')));
+    assert.deepStrictEqual(celu[0].pasos, [{ tipo: 'decir', texto: 'Chau casa' }, { tipo: 'rutina_pc', rutina: nuevaR.id }], 'la rutina queda en el celular');
+    assert.ok(!(await pcPide('rutinas:leer')).some((r) => r.nombre === 'Salgo'), 'no está en la PC');
+    await p.click('#lista-rutinas li:has-text("Salgo") button.principal');
+    await hasta(async () => /^Salgo:/.test(await p.locator('#aviso').textContent()), 8000, 'la rutina del celular corre');
     await p.screenshot({ path: path.join(SALIDA, '9f-celular-rutinas.png'), fullPage: true });
     // Un canal que no está permitido para el celular se rechaza.
     const prohibido = await p.evaluate(async () => { const r = await fetch('/api/pc', { method: 'POST', headers: { Authorization: `Bearer ${localStorage.getItem('jarvis.token')}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ canal: 'cfg:leer', args: [] }) }); return r.status; });
@@ -779,6 +798,7 @@ async function hasta(fn, ms = 20000, que = '') {
     await pA.click('#abajo button[data-hoja="mas"]');
     await pA.click('.mas-item:has-text("Rutinas")');
     await pA.click('#r-nueva');
+    await pA.click('#catalogo button:has-text("En la PC")');
     await pA.selectOption('.disparadores select', 'hora');
     assert.ok(await pA.locator('.disparador .dias button').count() === 7, 'días de la semana');
     await pA.screenshot({ path: path.join(SALIDA, '27-android-rutina-disparador.png'), fullPage: true });

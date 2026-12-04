@@ -266,9 +266,19 @@ function esCancelacion(t) {
 }
 // Inglés suelto: todas las palabras son de uso común en inglés y ninguna es del castellano.
 const INGLES = new Set(['see', 'you', 'can', 'have', 'the', 'is', 'it', 'i', 'a', 'an', 'and', 'to', 'of', 'in', 'on', 'that', 'this', 'what', 'was', 'are', 'be', 'do', 'did', 'not', 'yes', 'yeah', 'oh', 'okay', 'well', 'so', 'just', 'like', 'we', 'he', 'she', 'they', 'me', 'my', 'your', 'right', 'thank', 'thanks', 'bye', 'hello', 'hi', 'now', 'here', 'there', 'going', 'got', 'get', 'will', 'would', 'could', 'should', 'with', 'for', 'at', 'but', 'if', 'then', 'how', 'why', 'when', 'where', 'who', 'know', 'think', 'want', 'let', 'lets', 'come', 'go', 'look', 'one', 'two', 'sir', 'man', 'good', 'great', 'sure', 'wait', 'hmm', 'huh', 'wow', 'gonna', 'don', 'dont', 'didn', 'doesn', 'im', 'its', 'thats', 'youre', 'ive', 'us', 'him', 'her', 'them', 'out', 'up', 'down', 'all', 'no', 'name', 'really', 'very', 'much', 'too', 'also', 'more', 'some', 'any', 'said', 'say', 'tell', 'mean', 'something', 'nothing', 'anything', 'put', 'take', 'make', 'by', 'from', 'as', 'or', 'been', 'being', 'has', 'had', 'were', 'am', 'oops', 'sorry']);
+// Pedazos de contracciones del inglés que quedan sueltos al limpiar ("that's" → "that s").
+const CONTRACCION = new Set(['s', 't', 're', 'll', 've', 'd', 'm']);
+// ¿Se despide de verdad? (chau, hasta luego, gracias, nada más, eso es todo…)
+function esDespedida(dicho) {
+  const t = limpiar(dicho);
+  return /\b(?:chau|chao|adios|hasta luego|hasta mañana|hasta manana|nos vemos|gracias|nada mas|eso es todo|eso era todo|eso seria todo|seria todo|todo por hoy|listo|bye|buenas noches|me voy|despues hablamos)\b/.test(t);
+}
 function esRuido(t) {
   const palabras = String(t).split(' ').filter(Boolean);
   if (!palabras.length || palabras.length > 8) return false;
+  // Letras sueltas y pedazos de inglés ("a", "a c that", "yeah that s that"): el oído armó algo con un ruido.
+  const letra = (p) => p.length === 1 && /[a-z]/.test(p) && !['y', 'o', 'e', 'u'].includes(p);
+  if (palabras.every((p) => letra(p) || INGLES.has(p) || CONTRACCION.has(p)) && palabras.some((p) => letra(p) || CONTRACCION.has(p))) return true;
   const ingles = palabras.filter((p) => INGLES.has(p));
   // "no" y "me" valen en los dos idiomas: no cuentan como inglés por sí solas.
   const propias = ingles.filter((p) => !['no', 'me', 'a', 'i', 'so', 'e', 'hi', 'oh', 'sir', 'man', 'one', 'name', 'put', 'come', 'go', 'can', 'have', 'sorry'].includes(p));
@@ -697,4 +707,5 @@ function resolver(dicho, { programas = [] } = {}) {
   return null;
 }
 
-module.exports = { pedidoDePantalla, eventoDeJugada, esCancelacion, esRuido, resolver, rutinaParecida, parecidoDeFrases, limpiar, despertar, despertarEnMedio, corregirNombre, formaNueva, numeroDe, parecido, elMasParecido };
+module.exports = {
+  esDespedida, pedidoDePantalla, eventoDeJugada, esCancelacion, esRuido, resolver, rutinaParecida, parecidoDeFrases, limpiar, despertar, despertarEnMedio, corregirNombre, formaNueva, numeroDe, parecido, elMasParecido };

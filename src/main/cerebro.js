@@ -334,7 +334,8 @@ async function usar(nombre, a, s, confirmado = false) {
     case 'controlar_musica': return acciones.ejecutarPaso({ tipo: 'musica_control', accion: a.accion }, voz);
     case 'terminar_conversacion':
       s.terminar = true;
-      if ((a || {}).motivo === 'despedida') return 'Listo. Despedite en una frase corta.';
+      // Solo se despide si de verdad lo despidieron: "Yeah, that's that" no es un "chau", es ruido.
+      if ((a || {}).motivo === 'despedida' && comandos.esDespedida(s.dichoActual)) return 'Listo. Despedite en una frase corta.';
       s.silencio = true; // no era un pedido: se apaga sin decir nada (aunque el modelo igual escriba algo)
       return 'Listo. No contestes nada.';
     default: throw new Error(`Herramienta desconocida: ${nombre}`);

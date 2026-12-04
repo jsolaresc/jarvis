@@ -657,7 +657,7 @@ async function abrirArchivo(a, enCel = donde === 'celular') {
   if (!$('#ha-para').value && estado && estado.enviarA) $('#ha-para').value = estado.enviarA;
   const wa = ['whatsapp', 'WhatsApp', () => { $('#ha-wa').hidden = !$('#ha-wa').hidden; if (!$('#ha-wa').hidden) $('#ha-para').focus(); }];
   if (enCel) accionesHoja([['compartir', 'Compartir', compartir], ['bajar', 'Descargas', exportar], ['subir', 'A la PC', pasarAPC], wa], [['cerrar', 'Borrar del celular', borrarLocal, 'peligro']]);
-  else accionesHoja([['bajar', 'Al celular', pasarAlCelular], ['compartir', 'Compartir', compartir], wa, ...(a.tipo === 'clip' ? [['clip', 'Recortar', () => abrirRecorte()]] : [])], []);
+  else accionesHoja([['bajar', 'Al celular', pasarAlCelular], ['compartir', 'Compartir', compartir], wa, ...(a.tipo === 'clip' ? [['clip', 'Editar', () => abrirRecorte()]] : [])], a.tipo === 'clip' ? [['editar', 'Cambiar el nombre', () => renombrarClip()]] : []);
   hoja.showModal();
 }
 // Arriba, las acciones de siempre con ícono; abajo, las otras en lista (las que borran, en rojo y al final).
@@ -667,7 +667,9 @@ function accionesHoja(principales, secundarias) {
   $('#ha-acciones').replaceChildren(...secundarias.map(([ic, t, fn, clase]) => h('button', { type: 'button', class: clase || '', onclick: (ev) => fn(ev.currentTarget) }, h('span', { class: 'acc-mini', html: svg(ic, 18) }), t)));
   $('#ha-acciones').hidden = !secundarias.length;
 }
-// Recortar un clip de la PC: se elige desde y hasta mirando el video, y lo recorta la PC (queda como un clip nuevo).
+// Editar un clip de la PC (lo hace la PC con ffmpeg): desde y hasta mirando el video, formato (original, vertical 9:16
+// o cuadrado, con el encuadre de izquierda a derecha) y velocidad. Se guarda como clip nuevo, reemplaza el original
+// (que va a la Papelera de la PC) o se manda por WhatsApp sin guardar nada.
 function abrirRecorte() {
   const a = abierto && abierto.a; const v = $('#ha-medio video');
   if (!a || !v) return;
@@ -678,9 +680,9 @@ function abrirRecorte() {
   }
   if (!isFinite(v.duration) || !v.duration) { v.addEventListener('loadedmetadata', abrirRecorte, { once: true }); return; }
   const dur = v.duration;
-  const r = { desde: 0, hasta: dur };
+  const r = { desde: 0, hasta: dur, formato: 'original', encuadre: 0.5, velocidad: 1 };
   const etiqueta = h('p', { class: 'tenue rc-texto' });
-  const pintarTexto = () => { etiqueta.textContent = `Desde ${tiempo(r.desde)} hasta ${tiempo(r.hasta)} (${(r.hasta - r.desde).toFixed(1).replace('.', ',')} s)`; };
+  const pintarTexto = () => { const largo = (r.hasta - r.desde) / r.velocidad; etiqueta.textContent = `Desde ${tiempo(r.desde)} hasta ${tiempo(r.hasta)} · queda de ${largo.toFixed(1).replace('.', ',')} s`; };
   const barra = (k, nombre) => {
     const i = h('input', { type: 'range', min: '0', max: String(dur), step: '0.1', value: String(r[k]), 'aria-label': nombre });
     i.addEventListener('input', () => {
@@ -690,23 +692,73 @@ function abrirRecorte() {
     });
     return h('label', { class: 'rc-barra' }, h('span', {}, nombre), i);
   };
-  const probar = () => { v.currentTime = r.desde; v.play().catch(() => {}); const corte = () => { if (v.currentTime >= r.hasta) { v.pause(); v.removeEventListener('timeupdate', corte); } }; v.addEventListener('timeupdate', corte); };
-  const guardar = async (b) => {
+  // Vista previa del formato: el mismo video recortado con CSS (lo de verdad lo hace la PC).
+  const pintarFormato = () => {
+    const recorta = r.formato !== 'original';
+    v.style.aspectRatio = r.formato === 'vertical' ? '9 / 16' : r.formato === 'cuadrado' ? '1 / 1' : '';
+    v.style.objectFit = recorta ? 'cover' : ''; v.style.objectPosition = recorta ? `${Math.round(r.encuadre * 100)}% 50%` : '';
+    v.style.maxHeight = recorta ? '46vh' : ''; v.style.width = recorta ? 'auto' : ''; v.style.margin = recorta ? '0 auto' : '';
+    encuadre.hidden = !recorta;
+  };
+  const opciones = (lista, k, alCambiar) => {
+    const caja = h('div', { class: 'segmentado', role: 'radiogroup' });
+    const marcar = () => caja.querySelectorAll('button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.v === String(r[k]))));
+    caja.append(...lista.map(([val, t]) => h('button', { type: 'button', role: 'radio', 'data-v': String(val), onclick: () => { r[k] = val; marcar(); alCambiar(); } }, t)));
+    marcar(); return caja;
+  };
+  const encuadreBarra = h('input', { type: 'range', min: '0', max: '1', step: '0.01', value: '0.5', 'aria-label': 'Encuadre' });
+  encuadreBarra.addEventListener('input', () => { r.encuadre = Number(encuadreBarra.value); pintarFormato(); });
+  const encuadre = h('label', { class: 'rc-barra', hidden: true }, h('span', {}, 'Encuadre'), encuadreBarra);
+  const edicion = () => ({ formato: r.formato, encuadre: r.encuadre, velocidad: r.velocidad });
+  const probar = () => { v.playbackRate = r.velocidad; v.currentTime = r.desde; v.play().catch(() => {}); const corte = () => { if (v.currentTime >= r.hasta) { v.pause(); v.removeEventListener('timeupdate', corte); } }; v.addEventListener('timeupdate', corte); };
+  const guardar = async (b, reemplazar) => {
+    if (reemplazar && !confirm('¿Reemplazar el clip original por esta versión? El original va a la Papelera de la PC.')) return;
     await trabajando(b, async () => {
-      const res = await api('/api/archivos/recortar', { metodo: 'POST', cuerpo: { id: a.id, desde: r.desde, hasta: r.hasta }, espera: 300000 });
-      aviso(res.texto || 'Listo: el recorte quedó en la PC.', { tipo: 'bien', ms: 6000 });
+      const res = await api('/api/archivos/recortar', { metodo: 'POST', cuerpo: { id: a.id, desde: r.desde, hasta: r.hasta, reemplazar, edicion: edicion() }, espera: 300000 });
+      aviso(res.texto || 'Listo: quedó en la PC.', { tipo: 'bien', ms: 6000 });
       cerrarHoja(); cargarArchivos();
+    });
+  };
+  const para = entrada(guardado.leer('wa.para', '') || (estado && estado.enviarA) || '', { placeholder: 'Contacto o grupo', list: 'contactos', maxlength: '80', 'aria-label': 'A quién mandarle el recorte' });
+  const mandar = async (b) => {
+    const c = para.value.trim(); if (!c) { para.focus(); aviso('¿A quién se lo mando?'); return; }
+    guardado.escribir('wa.para', c);
+    await trabajando(b, async () => {
+      const res = await api('/api/archivos/recortar', { metodo: 'POST', cuerpo: { id: a.id, desde: r.desde, hasta: r.hasta, edicion: edicion(), contacto: c }, espera: 300000 });
+      aviso(res.texto || `Listo: se lo mandé a ${c}.`, { tipo: 'bien', ms: 6000 });
     });
   };
   pintarTexto();
   $('#ha-principales').replaceChildren(); $('#ha-acciones').hidden = false;
   $('#ha-acciones').replaceChildren(h('div', { class: 'recorte' }, barra('desde', 'Desde'), barra('hasta', 'Hasta'), etiqueta,
-    h('div', { class: 'fila' }, h('button', { type: 'button', onclick: probar }, 'Ver el recorte'), h('button', { type: 'button', class: 'principal', onclick: (ev) => guardar(ev.currentTarget) }, 'Guardar recorte en la PC'))));
+    h('span', { class: 'rc-et' }, 'Formato'), opciones([['original', 'Original'], ['vertical', '9:16'], ['cuadrado', '1:1']], 'formato', pintarFormato), encuadre,
+    h('span', { class: 'rc-et' }, 'Velocidad'), opciones([[0.5, '0,5×'], [1, '1×'], [1.5, '1,5×'], [2, '2×']], 'velocidad', () => { v.playbackRate = r.velocidad; pintarTexto(); }),
+    h('div', { class: 'fila' }, h('button', { type: 'button', onclick: probar }, 'Ver cómo queda'), h('button', { type: 'button', class: 'principal', onclick: (ev) => guardar(ev.currentTarget, false) }, 'Guardar como clip nuevo')),
+    h('div', { class: 'fila' }, h('button', { type: 'button', onclick: (ev) => guardar(ev.currentTarget, true) }, 'Reemplazar el original')),
+    h('span', { class: 'rc-et' }, 'Mandar este recorte por WhatsApp (no se guarda)'),
+    h('div', { class: 'fila rc-mandar' }, para, h('button', { type: 'button', onclick: (ev) => mandar(ev.currentTarget) }, 'Mandar'))));
+}
+// Cambiar el nombre de un clip de la PC.
+function renombrarClip() {
+  const a = abierto && abierto.a; if (!a) return;
+  const campo = entrada(sinExt(a.nombre), { maxlength: '120', 'aria-label': 'Nombre nuevo del clip' });
+  const guardar = async (b) => {
+    const n = campo.value.trim(); if (!n) { campo.focus(); return; }
+    await trabajando(b, async () => {
+      const res = await api('/api/archivos/renombrar', { metodo: 'POST', cuerpo: { id: a.id, nombre: n } });
+      aviso(res.texto || 'Listo.', { tipo: 'bien' }); cerrarHoja(); cargarArchivos();
+    });
+  };
+  campo.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); guardar(); } });
+  $('#ha-acciones').hidden = false;
+  $('#ha-acciones').replaceChildren(h('div', { class: 'recorte' }, h('span', { class: 'rc-et' }, 'Nombre'), campo,
+    h('div', { class: 'fila' }, h('button', { type: 'button', class: 'principal', onclick: (ev) => guardar(ev.currentTarget) }, 'Guardar el nombre'))));
+  setTimeout(() => { campo.focus(); campo.select(); }, 60);
 }
 const tiempo = (s) => { const m = Math.floor(s / 60); const x = s - m * 60; return `${m}:${x < 10 ? '0' : ''}${x.toFixed(1).replace('.', ',')}`; };
 function cerrarHoja() { hoja.close(); }
 hoja.addEventListener('close', () => {
-  const m = $('#ha-medio').firstChild; if (m && m.pause) { m.pause(); m.removeAttribute('src'); m.load && m.load(); }
+  const m = $('#ha-medio').firstChild; if (m && m.pause) { m.pause(); m.removeAttribute('style'); m.playbackRate = 1; m.removeAttribute('src'); m.load && m.load(); }
   if (abierto && abierto.url) URL.revokeObjectURL(abierto.url);
   abierto = null;
 });
@@ -964,6 +1016,7 @@ const ATAJOS_DE_SIEMPRE = ['escritorio', 'mouse', 'clip', 'descargar', 'whatsapp
 function accionDe(id) {
   const e = estado || {};
   if (ACCIONES[id]) return ACCIONES[id];
+  if (id.startsWith('rc:')) { const r = rutinasCelu().find((x) => x.id === id.slice(3)); return r ? [r.icono || 'celu', r.nombre, (b) => correrRutinaCelu(r, b)] : null; }
   if (id.startsWith('r:')) { const r = (e.rutinas || []).find((x) => x.id === id.slice(2)); return r ? [r.icono || 'rayo', primerNombre(r.nombre), (b) => accion({ tipo: 'rutina', id: r.id }, b)] : null; }
   if (id.startsWith('m:')) { const m = (e.modos || []).find((x) => x.id === id.slice(2)); return m ? ['modos', m.nombre, (b) => accion({ tipo: 'modo', modo: m.id }, b)] : null; }
   if (id.startsWith('f:')) { const t = id.slice(2); return ['charla', t.length > 14 ? `${t.slice(0, 13)}…` : t, () => decirAJarvis(t)]; }
@@ -986,6 +1039,7 @@ function elegirAtajos(w, alTerminar) {
     $('#catalogo').replaceChildren(
       h('div', { class: 'cat-grupo' }, h('span', { class: 'wa-et' }, 'Acciones'), ...Object.entries(ACCIONES).map(([id, [ic, t]]) => op(id, ic, t))),
       (e.rutinas || []).length ? h('div', { class: 'cat-grupo' }, h('span', { class: 'wa-et' }, 'Rutinas'), ...e.rutinas.map((r) => op(`r:${r.id}`, r.icono || 'rayo', r.nombre))) : null,
+      rutinasCelu().length ? h('div', { class: 'cat-grupo' }, h('span', { class: 'wa-et' }, 'Rutinas del celular'), ...rutinasCelu().map((r) => op(`rc:${r.id}`, r.icono || 'celu', r.nombre))) : null,
       (e.modos || []).length ? h('div', { class: 'cat-grupo' }, h('span', { class: 'wa-et' }, 'Modos'), ...e.modos.map((m) => op(`m:${m.id}`, 'modos', `Modo ${m.nombre.toLowerCase()}`))) : null,
       h('div', { class: 'cat-grupo' }, h('span', { class: 'wa-et' }, 'Frases'),
         ...w.items.filter((x) => x.startsWith('f:')).map((x) => op(x, 'charla', `"${x.slice(2)}"`)),
@@ -1471,12 +1525,31 @@ function contenidoCamara(w) {
     h('span', {}, h('b', {}, 'Cámara'), permitida ? null : h('small', {}, 'Apagada en la PC')),
     estado && estado.camara && estado.camara.mirando ? h('span', { class: 'cam-punto', 'aria-label': 'Alguien está mirando' }) : null);
 }
+// Avisos de la PC que piden algo (Jarvis nuevo para instalar, yt-dlp viejo): arriba del Inicio, con su botón.
+function pintarAvisosSistema() {
+  const caja = $('#avisos-sistema'); if (!caja) return;
+  const lista = (datosInicio.sistema || []).filter((a) => !guardado.leer(`sistema.oculto.${a.id}.${a.titulo}`, false));
+  caja.hidden = !lista.length;
+  caja.replaceChildren(...lista.map((a) => h('div', { class: `aviso-sis ${a.tono || 'info'}` },
+    h('span', { class: 'ic', html: svg(a.tono === 'mal' ? 'info' : a.id === 'jarvis' ? 'actualizar' : 'bajar', 20) }),
+    h('div', { class: 'as-texto' }, h('b', {}, a.titulo), a.texto ? h('small', {}, a.texto) : null),
+    h('div', { class: 'as-botones' },
+      a.accion ? h('button', { type: 'button', class: 'chico principal', onclick: async (ev) => {
+        const b = ev.currentTarget;
+        if (a.accion.canal === 'actualizacion:instalar' && !confirm('Jarvis se reinicia en la PC para actualizarse. ¿Sigo?')) return;
+        b.disabled = true;
+        try { await pedirPC(a.accion.canal, ...(a.accion.args || [])); aviso(a.accion.canal === 'actualizacion:instalar' ? 'Listo: la PC se está actualizando.' : 'Listo.', { tipo: 'bien' }); ultimoInicio = 0; setTimeout(() => cargarInicio(true), 4000); }
+        catch (e) { aviso(errorDe(e), { tipo: 'mal' }); b.disabled = false; }
+      } }, a.accion.texto) : null,
+      h('button', { type: 'button', class: 'icono', 'aria-label': 'Ocultar este aviso', html: svg('cerrar', 16), onclick: () => { guardado.escribir(`sistema.oculto.${a.id}.${a.titulo}`, true); pintarAvisosSistema(); } })))));
+}
 function pintarInicio() {
   const caja = $('#widgets');
   if (!caja) return;
   if (arrastre) return; // no se repinta en medio de un arrastre
   const hora = new Date().getHours();
   $('#saludo').textContent = `${hora < 6 ? 'Buenas noches' : hora < 13 ? 'Buen día' : hora < 20 ? 'Buenas tardes' : 'Buenas noches'}${estado && estado.usuario ? `, ${estado.usuario}` : ''}`;
+  pintarAvisosSistema();
   if (editando && caja.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
   if (!editando && caja.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') {
     // No pisar lo que se está escribiendo en "Hablale a Jarvis" o en la nota rápida.
@@ -1734,6 +1807,7 @@ function elegirUnaAccion(listo) {
   $('#catalogo').replaceChildren(
     h('div', { class: 'cat-grupo' }, h('span', { class: 'wa-et' }, 'Acciones'), ...Object.entries(ACCIONES).map(([id, [ic, t]]) => op(id, ic, t))),
     (e.rutinas || []).length ? h('div', { class: 'cat-grupo' }, h('span', { class: 'wa-et' }, 'Rutinas'), ...e.rutinas.map((r) => op(`r:${r.id}`, r.icono || 'rayo', r.nombre))) : null,
+      rutinasCelu().length ? h('div', { class: 'cat-grupo' }, h('span', { class: 'wa-et' }, 'Rutinas del celular'), ...rutinasCelu().map((r) => op(`rc:${r.id}`, r.icono || 'celu', r.nombre))) : null,
     (e.modos || []).length ? h('div', { class: 'cat-grupo' }, h('span', { class: 'wa-et' }, 'Modos'), ...e.modos.map((m) => op(`m:${m.id}`, 'modos', `Modo ${m.nombre.toLowerCase()}`))) : null);
   if (!hojaW.open) hojaW.showModal();
 }
@@ -2130,7 +2204,7 @@ $('#c-mas').addEventListener('click', () => { diasCal = Math.min(360, diasCal + 
 let rutinasLista = null; let opcionesRutina = null; let opcionesCuando = 0;
 const ICONOS_RUTINA = ['juego', 'tele', 'mensaje', 'luz', 'musica', 'casa', 'luna', 'estrella', 'camara', 'auriculares', 'parlante', 'rayo', 'apagar', 'trabajo', 'cafe', 'cama', 'auto', 'pesa', 'pelota', 'libro', 'comida', 'avion', 'campana', 'corazon', 'codigo', 'pincel', 'mic', 'pata', 'personas', 'cohete', 'fuego', 'alarma', 'pc', 'regalo'];
 async function cargarRutinas() {
-  try { rutinasLista = await pedirPC('rutinas:leer'); } catch (e) { if (!(e instanceof NoVinculado) && !rutinasLista) $('#lista-rutinas').replaceChildren(vacio(errorDe(e))); return; }
+  try { rutinasLista = await pedirPC('rutinas:leer'); } catch (e) { if (!(e instanceof NoVinculado) && !rutinasLista) pintarRutinas(errorDe(e)); return; }
   pintarRutinas();
 }
 async function opciones() {
@@ -2141,9 +2215,17 @@ async function opciones() {
   return opcionesRutina;
 }
 const primerNombre = (n) => String(n || '').split(',')[0].trim();
-function pintarRutinas() {
-  if (!rutinasLista) { $('#lista-rutinas').replaceChildren(vacio('Cargando…')); return; }
-  $('#lista-rutinas').replaceChildren(...(rutinasLista.length ? rutinasLista.map((r) => h('li', {},
+function pintarRutinas(sinPC = '') {
+  const celu = rutinasCelu();
+  const delCelu = celu.map((r) => h('li', {},
+    h('button', { type: 'button', class: 'abrir', onclick: () => editarRutinaCelu(JSON.parse(JSON.stringify(r))) },
+      h('span', { class: 'ic', html: svg(r.icono || 'celu', 20) }),
+      h('span', { class: 'datos' }, h('b', {}, r.nombre || 'Sin nombre'),
+        h('span', { class: 'detalle-rutina' }, r.pasos.length ? r.pasos.map(resumenPasoCelu).join(' · ') : 'Sin pasos todavía'))),
+    h('button', { type: 'button', class: 'chico principal', onclick: (ev) => correrRutinaCelu(r, ev.currentTarget) }, 'Hacer')));
+  const titulo = (t) => h('li', { class: 'r-grupo' }, t);
+  if (!rutinasLista) { $('#lista-rutinas').replaceChildren(...(celu.length ? [titulo('En este celular'), ...delCelu, titulo('En la PC')] : []), vacio(sinPC || 'Cargando…')); return; }
+  $('#lista-rutinas').replaceChildren(...(celu.length ? [titulo('En este celular'), ...delCelu, titulo('En la PC')] : []), ...(rutinasLista.length ? rutinasLista.map((r) => h('li', {},
     h('button', { type: 'button', class: 'abrir', onclick: () => editarRutina(JSON.parse(JSON.stringify(r))) },
       h('span', { class: 'ic', html: svg(r.icono || 'rayo', 20) }),
       h('span', { class: 'datos' }, h('b', {}, primerNombre(r.nombre) || 'Sin nombre'),
@@ -2251,7 +2333,134 @@ async function editarRutina(r, nueva = false) {
     { texto: 'Cerrar', clase: 'texto', hacer: () => true },
   ]);
 }
-$('#r-nueva').addEventListener('click', () => editarRutina({ id: `rutina_${Date.now().toString(36)}`, nombre: '', icono: 'estrella', rapida: true, pasos: [] }, true));
+// "Nueva rutina": primero, dónde corre. Las del celular andan sin la PC (y pueden pedirle cosas a la PC si está).
+$('#r-nueva').addEventListener('click', () => abrirLista('¿Dónde corre?', [
+  { icono: 'pc', nombre: 'En la PC (programas, teles, luces, WhatsApp desde la PC…)', fn: () => editarRutina({ id: `rutina_${Date.now().toString(36)}`, nombre: '', icono: 'estrella', rapida: true, pasos: [] }, true) },
+  { icono: 'celu', nombre: 'En este celular (apps, alarmas, llamadas; anda sin la PC)', fn: () => editarRutinaCelu({ id: `rc_${Date.now().toString(36)}`, nombre: '', icono: 'celu', pasos: [] }, true) },
+]));
+
+// ---------- Rutinas del celular ----------
+// Viven en el celular y corren acá: abrir apps y links, armar un WhatsApp, llamar, alarmas, temporizadores, hablar.
+// Si un paso es "de la PC" (una rutina o un pedido) y la PC no contesta, queda en la fila y sale cuando vuelva.
+function rutinasCelu() { const l = guardado.leer('rutinas.celu', []); return Array.isArray(l) ? l : []; }
+const guardarRutinasCelu = (l) => { guardado.escribir('rutinas.celu', l); pintarRutinas(); if (hojaActual === 'inicio') pintarInicio(); };
+let appsCelu = null;
+async function cargarAppsCelu() {
+  if (appsCelu || !NATIVO) return appsCelu || [];
+  try { appsCelu = ((await nativo.apps()).apps || []).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es')); } catch { appsCelu = []; }
+  let dl = $('#dl-apps'); if (!dl) { dl = h('datalist', { id: 'dl-apps' }); document.body.append(dl); }
+  dl.replaceChildren(...appsCelu.map((a) => h('option', { value: a.nombre })));
+  return appsCelu;
+}
+const PASOS_CELU = {
+  app: ['Abrir una app', [['app', 'texto', 'Spotify, Maps, Uber…', 'dl-apps']]],
+  link: ['Abrir un link', [['url', 'texto', 'https://…']]],
+  whatsapp: ['Armar un WhatsApp (lo mandás vos)', [['numero', 'texto', 'Número con código de país (vacío = elegís en WhatsApp)'], ['mensaje', 'texto', 'Mensaje']]],
+  llamar: ['Llamar', [['numero', 'texto', 'Número']]],
+  alarma: ['Poner una alarma', [['hora', 'texto', 'Hora (07:30)'], ['texto', 'texto', 'Nombre (opcional)']]],
+  temporizador: ['Temporizador', [['minutos', 'numero', 'Minutos', 1, 1440]]],
+  decir: ['Que el celular diga algo', [['texto', 'texto', 'Buenos días, Joaquín.']]],
+  esperar: ['Esperar', [['segundos', 'numero', 'Segundos', 1, 120]]],
+  rutina_pc: ['Hacer una rutina de la PC', [['rutina', 'elegir', () => (rutinasLista || []).map((r) => ({ valor: r.id, nombre: primerNombre(r.nombre) })), 'Cuál…']]],
+  pedido_pc: ['Pedirle algo a Jarvis en la PC', [['texto', 'texto', '"Poné música tranquila"']]],
+};
+function resumenPasoCelu(p) {
+  const d = PASOS_CELU[p.tipo]; if (!d) return p.tipo || 'Paso';
+  if (p.tipo === 'rutina_pc') { const r = (rutinasLista || []).find((x) => x.id === p.rutina); return `${d[0]}: ${r ? primerNombre(r.nombre) : '?'}`; }
+  const v = d[1].map(([k]) => p[k]).find((x) => x !== undefined && x !== null && String(x).trim() !== '');
+  return v !== undefined ? `${d[0]}: ${v}` : d[0];
+}
+const abrirEnlace = async (url) => { if (NATIVO) await nativo.abrir({ url }); else window.open(url, '_blank', 'noopener'); };
+const soloDigitos = (n) => String(n || '').replace(/[^\d+]/g, '');
+async function pasoCelu(p) {
+  switch (p.tipo) {
+    case 'app': {
+      if (!NATIVO) throw new Error('Abrir apps anda en la app de Android.');
+      const lista = await cargarAppsCelu(); const q = String(p.app || '').trim().toLowerCase();
+      const a = lista.find((x) => x.paquete === p.paquete) || lista.find((x) => x.nombre.toLowerCase() === q) || lista.find((x) => x.nombre.toLowerCase().includes(q));
+      if (!q || !a) throw new Error(`No encontré la app "${p.app || ''}".`);
+      await nativo.abrirApp({ paquete: a.paquete }); return `Abrí ${a.nombre}`;
+    }
+    case 'link': { const u = String(p.url || '').trim(); if (!/^https:\/\//.test(u)) throw new Error('El link tiene que empezar con https://'); await abrirEnlace(u); return 'Abrí el link'; }
+    case 'whatsapp': { const n = soloDigitos(p.numero).replace(/^\+/, ''); await abrirEnlace(`https://wa.me/${n}${p.mensaje ? `?text=${encodeURIComponent(p.mensaje)}` : ''}`); return 'Armé el WhatsApp'; }
+    case 'llamar': { const n = soloDigitos(p.numero); if (!n) throw new Error('¿A qué número llamo?'); await abrirEnlace(`tel:${n}`); return `Llamando a ${n}`; }
+    case 'alarma': {
+      const m = /^(\d{1,2})(?::(\d{2}))?$/.exec(String(p.hora || '').trim()); if (!m) throw new Error('Poné la hora como 07:30.');
+      if (!NATIVO) throw new Error('Las alarmas andan en la app de Android.');
+      await nativo.alarma({ hora: Math.min(23, Number(m[1])), minutos: Math.min(59, Number(m[2] || 0)), texto: p.texto || '' }); return `Alarma a las ${m[1]}:${m[2] || '00'}`;
+    }
+    case 'temporizador': { const min = Number(p.minutos); if (!(min > 0)) throw new Error('¿Cuántos minutos?'); if (!NATIVO) throw new Error('El temporizador anda en la app de Android.'); await nativo.alarma({ segundos: Math.round(min * 60) }); return `Temporizador de ${min} min`; }
+    case 'decir': leerEnVozAlta(String(p.texto || '')); return 'Dicho';
+    case 'esperar': await new Promise((ok) => setTimeout(ok, Math.min(120, Math.max(1, Number(p.segundos) || 1)) * 1000)); return '';
+    case 'rutina_pc': {
+      if (!p.rutina) throw new Error('Elegí qué rutina de la PC.');
+      try { const r = await api('/api/accion', { metodo: 'POST', cuerpo: { tipo: 'rutina', id: p.rutina }, espera: 120000 }); return r.texto || 'La PC hizo la rutina'; }
+      catch (e) { if (e instanceof SinPC) { encolar({ tipo: 'accion', pedido: { tipo: 'rutina', id: p.rutina }, titulo: resumenPasoCelu(p) }, { silencioso: true }); return 'La PC no está: la rutina sale cuando vuelva'; } throw e; }
+    }
+    case 'pedido_pc': {
+      const t = String(p.texto || '').trim(); if (!t) throw new Error('¿Qué le pido a la PC?');
+      try { const r = await api('/api/texto', { metodo: 'POST', cuerpo: { texto: t }, espera: 120000 }); return r.texto || 'Listo'; }
+      catch (e) { if (e instanceof SinPC) { encolar({ tipo: 'texto', texto: t, titulo: t }, { silencioso: true }); return 'La PC no está: se lo pido cuando vuelva'; } throw e; }
+    }
+    default: throw new Error(`Paso desconocido: ${p.tipo}`);
+  }
+}
+async function correrRutinaCelu(r, boton) {
+  if (boton) boton.disabled = true;
+  fase('pensando');
+  const hechos = []; const errores = [];
+  try {
+    for (const p of r.pasos) { try { const x = await pasoCelu(p); if (x) hechos.push(x); } catch (e) { errores.push(e.message); } }
+  } finally { if (boton) boton.disabled = false; }
+  fase(errores.length ? 'error' : 'ok', 1400);
+  aviso(errores.length ? `${r.nombre}: ${errores.join(' · ')}` : `${r.nombre}: listo.${hechos.some((x) => /cuando vuelva/.test(x)) ? ' Lo de la PC sale cuando vuelva.' : ''}`, { tipo: errores.length ? 'mal' : 'bien', ms: 6000 });
+  return { ok: !errores.length, errores };
+}
+async function editarRutinaCelu(r, nueva = false) {
+  cargarAppsCelu();
+  if (!rutinasLista) cargarRutinas().catch(() => {});
+  const nombre = entrada(r.nombre, { maxlength: '80', placeholder: 'Me voy a dormir' });
+  const iconos = h('div', { class: 'iconos-r', role: 'radiogroup', 'aria-label': 'Ícono' });
+  const pintarIconos = () => iconos.replaceChildren(...['celu', ...ICONOS_RUTINA].map((n) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(n === r.icono), 'aria-label': n, class: n === r.icono ? 'on' : '', html: svg(n, 20), onclick: () => { r.icono = n; pintarIconos(); } })));
+  pintarIconos();
+  const pasos = h('ol', { class: 'pasos-r' });
+  const campos = (p) => PASOS_CELU[p.tipo][1].map(([k, tipo, ayuda, extra, max]) => {
+    if (tipo === 'elegir') { const sel = elegirDe(p[k] == null ? '' : String(p[k]), ayuda(), extra); sel.addEventListener('change', () => { if (sel.value) p[k] = sel.value; else delete p[k]; }); return sel; }
+    const el = entrada(p[k], tipo === 'numero' ? { type: 'number', inputmode: 'numeric', min: String(extra), max: String(max), placeholder: ayuda, 'aria-label': ayuda } : { placeholder: ayuda, 'aria-label': ayuda, ...(extra ? { list: extra } : {}), ...(k === 'numero' ? { inputmode: 'tel' } : {}) });
+    el.addEventListener('input', () => {
+      const v = el.value.trim();
+      if (!v) delete p[k]; else p[k] = tipo === 'numero' ? Number(v) : el.value;
+      if (k === 'app') { const a = (appsCelu || []).find((x) => x.nombre.toLowerCase() === v.toLowerCase()); if (a) p.paquete = a.paquete; else delete p.paquete; }
+    });
+    return el;
+  });
+  const pintarPasos = () => pasos.replaceChildren(...(r.pasos.length ? r.pasos.map((p, i) => {
+    const tipo = h('select', { 'aria-label': `Qué hace el paso ${i + 1}` }, ...Object.entries(PASOS_CELU).map(([id, d]) => h('option', { value: id }, d[0])));
+    tipo.value = p.tipo;
+    tipo.addEventListener('change', () => { r.pasos[i] = { tipo: tipo.value }; pintarPasos(); });
+    const mover = (d) => { const [x] = r.pasos.splice(i, 1); r.pasos.splice(i + d, 0, x); pintarPasos(); };
+    return h('li', { class: 'paso-r' },
+      h('div', { class: 'fila' }, h('b', { class: 'n' }, `${i + 1}.`), tipo,
+        h('button', { type: 'button', class: 'icono', 'aria-label': 'Subir', html: svg('arriba', 18), disabled: i === 0, onclick: () => mover(-1) }),
+        h('button', { type: 'button', class: 'icono', 'aria-label': 'Bajar', html: svg('abajo', 18), disabled: i === r.pasos.length - 1, onclick: () => mover(1) }),
+        h('button', { type: 'button', class: 'icono peligro', 'aria-label': `Quitar el paso ${i + 1}`, html: svg('cerrar', 18), onclick: () => { r.pasos.splice(i, 1); pintarPasos(); } })),
+      h('div', { class: 'campos-paso' }, campos(p)));
+  }) : [h('li', { class: 'tenue' }, 'Todavía no hace nada: agregale un paso.')]));
+  pintarPasos();
+  const leer = () => { r.nombre = nombre.value.trim(); if (!r.nombre) throw new Error('Ponele un nombre.'); return r; };
+  const guardar = (borrar = false) => { const l = rutinasCelu(); const i = l.findIndex((x) => x.id === r.id); if (borrar) { if (i >= 0) l.splice(i, 1); } else if (i >= 0) l[i] = r; else l.push(r); guardarRutinasCelu(l); };
+  editor(nueva ? 'Nueva rutina del celular' : r.nombre || 'Rutina', [
+    h('p', { class: 'tenue' }, 'Corre en este celular y anda sin la PC. Lo que abre otra app (WhatsApp, una llamada, un link) conviene dejarlo al final: Jarvis queda atrás.'),
+    campoEd('Nombre', nombre), campoEd('Ícono', iconos),
+    h('h3', {}, 'Pasos'), pasos,
+    h('button', { type: 'button', class: 'ancho', onclick: () => { r.pasos.push({ tipo: 'app' }); pintarPasos(); setTimeout(() => pasos.lastElementChild.scrollIntoView({ block: 'center', behavior: 'smooth' }), 30); } }, 'Agregar paso'),
+  ], [
+    { texto: 'Guardar', clase: 'principal', hacer: async () => { leer(); guardar(); aviso('Rutina guardada.', { tipo: 'bien' }); } },
+    { texto: 'Probar', hacer: async () => { leer(); guardar(); await correrRutinaCelu(r); return false; } },
+    ...(nueva ? [] : [{ texto: 'Eliminar', clase: 'peligro', hacer: async () => { if (!confirm(`¿Eliminar "${r.nombre}"? No se puede deshacer.`)) return false; guardar(true); aviso('Rutina eliminada.', { tipo: 'bien' }); } }]),
+    { texto: 'Cerrar', clase: 'texto', hacer: () => true },
+  ]);
+}
 
 // ----- Historial -----
 let historialLista = null; let filtroHist = 'todos';
@@ -2993,7 +3202,15 @@ function pintarAjustes() {
         if (v) await nativo.pedirPermisoAvisos().catch(() => {});
         guardado.escribir('alInstante', v);
         try { await nativo.avisosAlInstante({ activo: v, base: baseActual(), token: guardado.token }); } catch (er) { guardado.escribir('alInstante', false); c.checked = false; aviso(er.message, { tipo: 'mal' }); }
-      })) : null,
+      }),
+      interruptor(!!guardado.leer('notisPC', false), 'Avisos del celular en la PC', 'notispc', async (v, c) => {
+        try {
+          const r = await nativo.notisPC({ activo: v });
+          guardado.escribir('notisPC', v);
+          if (v && !r.permiso) { aviso('Falta un permiso: en la lista, prendé "Jarvis".', { ms: 7000 }); await nativo.notisPermiso(); }
+        } catch (er) { c.checked = false; aviso(er.message, { tipo: 'mal' }); }
+      }),
+      guardado.leer('notisPC', false) ? fila('Apps que no se mandan', nombresExcluidos(), h('button', { type: 'button', class: 'chico', onclick: () => elegirExcluidas() }, 'Elegir')) : null) : null,
     NATIVO ? seccion('Seguridad',
       interruptor(guardado.leer('huella', false), 'Pedir la huella', 'huella', async (v, c) => {
         if (!v) { guardado.escribir('huella', false); return; }
@@ -3108,11 +3325,27 @@ setInterval(async () => {
 }, 5000);
 
 // ---------- Más información: el ícono "i" (lo que antes se explicaba siempre, ahora a pedido) ----------
+// "Avisos del celular en la PC": qué apps no se mandan (WhatsApp ya llega a la PC por su cuenta).
+const EXCLUIR_DE_SIEMPRE = 'com.whatsapp,com.whatsapp.w4b';
+function nombresExcluidos() {
+  const pq = String(guardado.leer('notisExcluir', EXCLUIR_DE_SIEMPRE)).split(',').filter(Boolean);
+  return pq.map((x) => ((appsCelu || []).find((a) => a.paquete === x) || {}).nombre || (x.startsWith('com.whatsapp') ? 'WhatsApp' : x)).filter((v, i, l) => l.indexOf(v) === i).join(', ') || 'Ninguna';
+}
+async function elegirExcluidas() {
+  const apps = await cargarAppsCelu();
+  const elegidas = new Set(String(guardado.leer('notisExcluir', EXCLUIR_DE_SIEMPRE)).split(',').filter(Boolean));
+  const lista = h('div', { class: 'lista-apps' }, ...apps.map((a) => { const c = casilla(elegidas.has(a.paquete), a.nombre); c.c.addEventListener('change', () => { if (c.c.checked) elegidas.add(a.paquete); else elegidas.delete(a.paquete); }); return c.nodo; }));
+  editor('Apps que no se mandan a la PC', [h('p', { class: 'tenue' }, 'Lo que avisen estas apps queda solo en el celular. WhatsApp viene marcado porque la PC ya lo recibe.'), lista], [
+    { texto: 'Guardar', clase: 'principal', hacer: async () => { const v = [...elegidas].join(','); guardado.escribir('notisExcluir', v); await nativo.notisPC({ excluir: v }).catch(() => {}); pintarAjustes(); } },
+    { texto: 'Cancelar', clase: 'texto', hacer: () => true },
+  ]);
+}
 const INFOS = {
   touchpad: ['Gestos', ['Deslizá un dedo para mover el mouse.', 'Tocá para hacer clic; con dos dedos, clic derecho.', 'Deslizá con dos dedos para desplazar.', 'Mantené apretado para arrastrar.']],
   escritorio: ['Gestos', ['Touchpad: deslizá para mover el cursor y tocá para hacer clic.', 'Tocar: el clic va donde tocás; deslizá para arrastrar.', 'Pellizcá para hacer zoom; el zoom sigue al cursor.', 'Dos dedos: desplazar. Tocar con dos dedos: clic derecho.']],
   rutinas: ['Rutinas', ['Una rutina es una lista de pasos que hace la PC: abrir programas, mandar mensajes, cambiar el audio…', 'Tocá "Hacer" para hacerla ahora, o la rutina para cambiarla.', 'Pueden hacerse solas: a una hora, al abrir un juego o al llegar a casa.']],
   afuera: ['Desde afuera', ['Fuera de casa, el celular llega a la PC por su dirección pública.', 'La aprende solo: abrí la app una vez en casa, con "Desde afuera" prendido en la PC (Ajustes → Celular).']],
+  notispc: ['Avisos del celular en la PC', ['Lo que avisan las apps del celular (mensajes, bancos, envíos…) aparece en el notch de la PC, para no tener que mirar el teléfono.', 'WhatsApp no se manda: la PC ya lo recibe y no queremos avisos repetidos. Podés sumar otras apps a esa lista.', 'Android pide un permiso especial ("Acceso a notificaciones"). Nada se guarda en internet: va directo a tu PC.']],
   instante: ['Avisos al instante', ['Movimiento en la cámara, rutinas que se hicieron solas y otros avisos de la PC, en el momento, aunque la app esté cerrada.', 'También hace falta para encontrar el celular: decile a Jarvis en la PC "¿dónde está mi celular?" y suena como alarma, aunque esté en silencio.', 'Android pide una notificación fija chiquita para seguir conectado. Gasta un poco más de batería.']],
   huella: ['Huella', ['Usa la huella, la cara o el bloqueo de pantalla del celular.', 'Se pide al abrir y si la app estuvo más de 2 minutos cerrada.']],
   vigilar: ['Alarma de movimiento', ['Con la alarma prendida, la PC mira la webcam aunque no estés mirando vos.', 'Si algo se mueve, te avisa al celular y graba hasta que se calme.', 'La grabación queda en Archivos → Jarvis.']],
