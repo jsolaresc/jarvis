@@ -3476,6 +3476,7 @@ function interruptor(valor, texto, info, alCambiar) {
 }
 // Fila de Ajustes del extra de descargas: instalarlo, actualizar yt-dlp o quitarlo.
 function filaExtra(fila) {
+  if (typeof MEDIOS.extraEstado !== 'function') return null;
   const caja = h('div', { class: 'fila' });
   const pie = h('span', {}, 'Revisando…');
   const nodo = fila('Extra de descargas (yt-dlp y ffmpeg)', null, caja);
