@@ -1580,7 +1580,7 @@ const puedeEscuchar = () => !!(VOZ || ReconocerWeb);
 let escuchandoAhora = null; // { cortar }
 async function escucharVoz({ alParcial = () => {}, alEstado = () => {} } = {}) {
   if (escuchandoAhora) { escuchandoAhora.cortar(); return ''; }
-  if (VOZ) { await pausarCheJarvis(); try { return await escucharConVoz({ alParcial, alEstado }); } finally { setTimeout(controlarCheJarvis, 400); } }
+  if (VOZ) return escucharConVoz({ alParcial, alEstado });
   return escucharWeb({ alParcial, alEstado });
 }
 async function escucharConVoz({ alParcial, alEstado }) {
@@ -1606,39 +1606,6 @@ function escucharWeb({ alParcial, alEstado }) {
     alEstado('escuchando');
     r.start();
   });
-}
-// ---------- "Che Jarvis" con la app abierta ----------
-// Un oído sin internet (en el celular) que solo reconoce el nombre. Al oírlo, vibra y escucha el pedido con el
-// reconocimiento de siempre; la respuesta se dice en voz alta. Se apaga solo cuando la app queda atrás.
-let cheJarvisPrendido = false; let atendiendoChe = false;
-async function controlarCheJarvis() {
-  if (!VOZ || !VOZ.vigilia) return;
-  const quiere = guardado.leer('cheJarvis', false) && !document.hidden && !escuchandoAhora && !atendiendoChe && !!guardado.token;
-  if (quiere === cheJarvisPrendido) return;
-  cheJarvisPrendido = quiere;
-  try { await VOZ.vigilia({ activo: quiere }); } catch (e) { cheJarvisPrendido = false; if (quiere) { guardado.escribir('cheJarvis', false); aviso(e.message, { tipo: 'mal', ms: 7000 }); pintarAjustesSiHace(); } }
-}
-async function pausarCheJarvis() { if (cheJarvisPrendido && VOZ) { cheJarvisPrendido = false; await VOZ.vigilia({ activo: false }).catch(() => {}); } }
-if (VOZ && VOZ.addListener) {
-  VOZ.addListener('cheJarvis', async () => {
-    if (atendiendoChe || escuchandoAhora) return;
-    atendiendoChe = true; vibrar(30);
-    try {
-      await pausarCheJarvis();
-      irA('charla');
-      const texto = (await escucharConVoz({ alParcial: (t) => { campoTexto.value = t; }, alEstado: (e) => fase(e === 'escuchando' || e === 'hablando' ? 'escuchando' : 'reposo') })).trim();
-      campoTexto.value = '';
-      if (texto) await mandarTexto(texto, { porVoz: true });
-    } catch (e) { if (!/No te escuché/.test(e.message)) aviso(e.message, { tipo: 'mal' }); }
-    finally { atendiendoChe = false; setTimeout(controlarCheJarvis, 1500); }
-  }).catch(() => {});
-  VOZ.addListener('vigiliaEstado', (d) => {
-    if (d.estado === 'bajando') aviso(`Preparando "Che Jarvis"… ${d.pct || 0} %`, { ms: 4000 });
-    else if (d.estado === 'listo') aviso('Listo: decí "Che Jarvis" con la app abierta.', { tipo: 'bien' });
-    else if (d.estado === 'pausada') cheJarvisPrendido = false;
-  }).catch(() => {});
-  document.addEventListener('visibilitychange', () => setTimeout(controlarCheJarvis, document.hidden ? 0 : 800));
-  setTimeout(controlarCheJarvis, 2500);
 }
 function leerEnVozAlta(texto) {
   const t = String(texto || '').slice(0, 600);
@@ -3524,7 +3491,6 @@ function pintarAjustes() {
         h('div', { class: 'fila' }, h('button', { type: 'button', class: 'chico', onclick: async (ev) => { ev.currentTarget.disabled = true; await actualizarIA(); pintarAjustes(); aviso(iaDisponible() ? 'Listo.' : 'La PC no compartió claves.', { tipo: iaDisponible() ? 'bien' : 'mal' }); } }, 'Actualizar'), botonInfo('cerebro'))),
       iaDisponible() ? interruptor(guardado.leer('ia.donde', 'auto') === 'celular', 'Que piense el celular aunque la PC esté', null, (v) => guardado.escribir('ia.donde', v ? 'celular' : 'auto')) : null,
       fila('Ciudad para el clima', null, (() => { const c = entrada(guardado.leer('ia.ciudad', ''), { placeholder: 'Buenos Aires', maxlength: '60', 'aria-label': 'Ciudad para el clima' }); c.addEventListener('change', () => guardado.escribir('ia.ciudad', c.value.trim())); return c; })()),
-      NATIVO && VOZ ? interruptor(guardado.leer('cheJarvis', false), '"Che Jarvis" con la app abierta', 'chejarvis', (v) => { guardado.escribir('cheJarvis', v); controlarCheJarvis(); }) : null,
       MEDIOS ? interruptor(guardado.leer('descarga.enCelular', true), 'Lo que bajás "al celular", lo baja el celular', 'bajarcelu', (v) => guardado.escribir('descarga.enCelular', v)) : null,
       MEDIOS ? filaExtra(fila) : null),
     NATIVO ? seccion('Seguridad',
@@ -3662,7 +3628,6 @@ const INFOS = {
   rutinas: ['Rutinas', ['Una rutina es una lista de pasos que hace la PC: abrir programas, mandar mensajes, cambiar el audio…', 'Tocá "Hacer" para hacerla ahora, o la rutina para cambiarla.', 'Pueden hacerse solas: a una hora, al abrir un juego o al llegar a casa.']],
   afuera: ['Desde afuera', ['Fuera de casa, el celular llega a la PC por su dirección pública.', 'La aprende solo: abrí la app una vez en casa, con "Desde afuera" prendido en la PC (Ajustes → Celular).']],
   cerebro: ['Jarvis sin la PC', ['Si la PC está apagada o no contesta, el celular entiende el pedido solo, con tus claves gratuitas de IA (las comparte la PC si en Ajustes → Celular está permitido).', 'Sin la PC puede: abrir apps y links, dejar armado un WhatsApp, llamar, alarmas, temporizadores, recordatorios, clima, música, descargas al celular y tus rutinas del celular.', 'Lo que solo hace la PC (programas, juegos, teles, luces, clips) queda en la fila y sale cuando vuelve.']],
-  chejarvis: ['"Che Jarvis" con la app abierta', ['Con la app abierta, decí "Che Jarvis" (o "Hey Jarvis"): vibra y te escucha el pedido. Contesta en voz alta.', 'El oído del nombre funciona sin internet, en el celular. La primera vez baja unos 40 MB.', 'Cuando la app queda atrás o se apaga la pantalla, deja de escuchar. También tenés el atajo "Hablar" manteniendo apretado el ícono de Jarvis.']],
   extra: ['Extra de descargas', ['Para bajar videos y audios en el propio celular, sin la PC, hace falta yt-dlp y ffmpeg. Van en un extra aparte (~35 MB) para que Jarvis pese poco.', 'Se instala una sola vez como una app chiquita sin ícono ("Jarvis Descargas"). Al actualizar Jarvis no se vuelve a bajar.', 'Sin el extra, lo que pedís "al celular" lo baja la PC y el celular se lo trae.']],
   bajarcelu: ['Descargas en el celular', ['"Video al celular" y "Solo audio" los baja el propio celular, con o sin la PC, y quedan en Este celular.', '"En la PC" lo baja la PC (si no contesta, queda en la fila).', 'Apagado: la PC baja todo y el celular se lo trae, como antes.']],
   notispc: ['Avisos del celular en la PC', ['Lo que avisan las apps del celular (mensajes, bancos, envíos…) aparece en el notch de la PC, para no tener que mirar el teléfono.', 'WhatsApp no se manda: la PC ya lo recibe y no queremos avisos repetidos. Podés sumar otras apps a esa lista.', 'Android pide un permiso especial ("Acceso a notificaciones"). Nada se guarda en internet: va directo a tu PC.']],
