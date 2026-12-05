@@ -3680,8 +3680,9 @@ const secciones = {
     ] : [];
     const sinActualizar = a.posible === false;
     const accion = a.fase === 'lista'
-      ? [boton(`Reiniciar y actualizar a ${a.nueva}`, () => pedir('actualizacion:instalar').catch((e) => avisarGuardado(e.message)), 'principal'),
-        boton('Buscar otra más nueva', async (ev) => { ev.target.disabled = true; compo.act = await pedir('actualizacion:buscar').catch(() => compo.act); pintar(); }, 'chico')]
+      // Los dos botones en una fila: un arreglo suelto se mostraba como texto ("[object HTMLButtonElement]").
+      ? h('div', { class: 'fila-botones' }, boton(`Reiniciar y actualizar a ${a.nueva}`, () => pedir('actualizacion:instalar').catch((e) => avisarGuardado(e.message)), 'principal'),
+        boton('Buscar otra más nueva', async (ev) => { ev.target.disabled = true; compo.act = await pedir('actualizacion:buscar').catch(() => compo.act); pintar(); }, 'chico'))
       : a.fase === 'bajando' || a.fase === 'buscando'
         ? Object.assign(boton(a.fase === 'bajando' ? `Bajando… ${a.progreso || 0} %` : 'Buscando…', () => {}, 'chico'), { disabled: true })
         : boton('Buscar actualizaciones', async (ev) => { ev.target.disabled = true; compo.act = await pedir('actualizacion:buscar').catch(() => compo.act); pintar(); }, 'principal');

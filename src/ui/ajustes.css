@@ -1117,3 +1117,5 @@ body.editor-abierto #contenido > h1 { display: none; }
 .tv-pers[open] > summary > span:first-child::before { content: '▾ '; }
 .tv-pers > summary .ayuda { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .tv-pers[open] > .vp-pers { margin-top: 8px; }
+
+.fila-botones { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
