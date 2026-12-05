@@ -2,6 +2,16 @@
 
 Cada Release de GitHub toma de acá la sección de su versión. Al subir de versión, sumar la sección nueva arriba de todo.
 
+## 1.1.22
+
+**Jarvis en el celular, para quien no tiene la PC**
+- **Bienvenida con dos caminos** la primera vez que se abre la app: "Tengo Jarvis en mi PC" (vinculás y se copian tus claves de IA, tu nombre y tu ciudad) o "Empezar de cero" (sin PC).
+- **Configuración inicial sin PC** en cuatro pasos: nombre, una clave gratuita de IA (Groq, con botón para conseguirla y prueba antes de guardar; Gemini opcional), ciudad y avisos, y el extra de descargas.
+- **Tus claves de IA** en Ajustes de la app: si cargás las tuyas, el celular las usa antes que las de la PC.
+- Sin PC, el Inicio, la Charla, Archivos, Rutinas y Ajustes muestran solo lo que funciona en el celular. La pestaña PC ofrece vincular una cuando quieras.
+- Los celulares que ya estaban vinculados copian solos de la PC el nombre, la ciudad y las claves: no piden nada.
+- Si desvinculás el celular, podés seguir usando Jarvis solo en el celular con lo que copiaste.
+
 ## 1.1.21
 
 **Jarvis en el celular, también sin la PC**
