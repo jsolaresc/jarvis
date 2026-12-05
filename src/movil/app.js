@@ -255,7 +255,7 @@ async function refrescar({ silencioso = false } = {}) {
     if (pastilla.dataset.fase === 'dormido') fase('reposo');
     if (cola.length) mandarCola();
     // Lo que la PC pidió bajar al celular ("Al celular" en Descargas de la PC).
-    for (const x of estado.encargos || []) pedirDescarga(x.url, x.modo, 'celular').then((r) => aviso(r.texto || 'Lo estoy bajando.', { tipo: 'bien' })).catch((e) => aviso(errorDe(e), { tipo: 'mal' }));
+    for (const x of estado.encargos || []) pedirDescarga(x.url, x.modo, 'celular').then((r) => { if (!r.esperando) aviso(r.texto || 'Lo estoy bajando.', { tipo: 'bien' }); }).catch((e) => aviso(errorDe(e), { tipo: 'mal' }));
     // El cerebro del celular: las claves de IA de la PC, una vez por hora.
     if (Date.now() - guardado.leer('ia.cuando', 0) > 3600000) actualizarIA();
     if (estado.despertar && estado.despertar.mac && !modoAfuera) guardado.escribir('despertar', estado.despertar);
@@ -444,7 +444,7 @@ async function herramientaCelu(nombre, a = {}) {
     }
     case 'clima': return climaCelu(a.lugar);
     case 'musica': await abrirEnlace(`https://music.youtube.com/search?q=${encodeURIComponent(a.busqueda || '')}`); return 'Abrí YouTube Music con la búsqueda';
-    case 'descargar': { const r = await pedirDescarga(a.url, a.modo === 'audio' ? 'audio' : 'video', a.donde === 'pc' ? 'pc' : 'celular'); return r.texto || 'Bajando'; }
+    case 'descargar': { const r = await pedirDescarga(a.url, a.modo === 'audio' ? 'audio' : 'video', a.donde === 'pc' ? 'pc' : 'celular'); return r.esperando ? 'Para bajarlo en el celular hace falta instalar su componente de descargas: le mostré cómo.' : (r.texto || 'Bajando'); }
     case 'rutina': {
       const q = String(a.nombre || '').toLowerCase();
       const rc = rutinasCelu().find((r) => r.nombre.toLowerCase() === q) || rutinasCelu().find((r) => r.nombre.toLowerCase().includes(q));
@@ -579,7 +579,7 @@ function ofrecerDescarga(link) {
     caja.querySelectorAll('button').forEach((x) => { x.disabled = true; });
     try {
       const r = await pedirDescarga(link, modo, para);
-      caja.remove(); sumar('jarvis', r.texto || 'Lo estoy bajando.');
+      caja.remove(); if (!r.esperando) sumar('jarvis', r.texto || 'Lo estoy bajando.');
     } catch (e) { caja.querySelectorAll('button').forEach((x) => { x.disabled = false; }); aviso(errorDe(e), { tipo: 'mal' }); }
   };
   const caja = h('li', { class: 'jarvis oferta' }, h('span', {}, `¿Cómo bajo lo de ${sitio}?`),
@@ -596,11 +596,15 @@ async function pedirDescarga(link, modo, para) {
   if (para === 'celular' && MEDIOS && typeof MEDIOS.ytdlDescargar === 'function' && guardado.leer('descarga.enCelular', true)) {
     const ex = await MEDIOS.extraEstado().catch(() => ({ instalado: false }));
     if (ex.instalado && !ex.viejo) { bajarEnCelular(link, modo); return { texto: `Lo bajo acá en el celular (${modo === 'audio' ? 'solo el audio' : 'video'}).` }; }
-    // Sin el extra: se ofrece una vez instalarlo; mientras tanto, lo baja la PC y el celular se lo trae (como antes).
-    if (soloCelu()) { ofrecerExtra(ex.viejo); throw new Error(ex.viejo ? 'Actualizá el extra de descargas para bajar en el celular.' : 'Para bajar en el celular, instalá el extra de descargas (Ajustes).'); }
-    if (!guardado.leer('extra.ofrecido', false) || ex.viejo) { guardado.escribir('extra.ofrecido', true); ofrecerExtra(ex.viejo); }
+    // Sin el componente: se ofrece instalarlo y, al volver del instalador, sigue sola con esta descarga.
+    // Con PC vinculada también se puede elegir que la baje la PC (como antes).
+    ofrecerExtra(ex.viejo, { link, modo });
+    return { texto: '', esperando: true };
   }
-  if (soloCelu()) throw new Error(para === 'pc' ? 'Para bajar en la PC, vinculá tu PC en Ajustes.' : 'Bajar en el celular anda en la app de Android con el extra de descargas.');
+  if (soloCelu()) throw new Error(para === 'pc' ? 'Para bajar en la PC, vinculá tu PC en Ajustes.' : 'Bajar en el celular anda en la app de Android.');
+  return pedirDescargaPC(link, modo, para);
+}
+async function pedirDescargaPC(link, modo, para) {
   try {
     const r = await api('/api/descargas', { metodo: 'POST', cuerpo: { url: link, modo, calidad: guardado.leer('descarga.calidad', '1080'), para } });
     seguirDescargas();
@@ -613,18 +617,46 @@ async function pedirDescarga(link, modo, para) {
 // El extra "Jarvis Descargas" (yt-dlp y ffmpeg, ~35 MB): una app aparte, sin ícono, que se instala desde acá.
 // Al actualizar Jarvis no se vuelve a bajar.
 const URL_EXTRA = 'https://github.com/jsolaresc/jarvis/releases/latest/download/Jarvis-Descargas.apk';
-function ofrecerExtra(viejo = false) {
-  aviso(viejo ? 'Hay una versión nueva del extra de descargas.' : 'Para bajar sin la PC, instalá el extra de descargas (~35 MB, una sola vez).', { ms: 12000, accion: { texto: viejo ? 'Actualizar' : 'Instalar', hacer: () => instalarExtra() } });
+// Igual que una actualización de Jarvis: se baja con su barra de avance, Android pide "Instalar" y, al volver, sigue
+// solo con lo que estabas bajando. (Android no deja que una app ejecute programas que baja después de instalada:
+// por eso yt-dlp viene en un paquete propio y no adentro de Jarvis.)
+function ofrecerExtra(viejo = false, pendiente = null) {
+  const hoja = editor(viejo ? 'Actualizar las descargas en el celular' : 'Bajar en el celular', [
+    h('p', {}, viejo ? 'Hay una versión nueva del componente de descargas.' : 'Para bajar videos y audios en el propio celular, sin la PC, Jarvis necesita su componente de descargas (yt-dlp y ffmpeg).'),
+    h('ul', { class: 'pasos' }, h('li', {}, 'Pesa unos 35 MB y se instala una sola vez.'), h('li', {}, 'Las actualizaciones de Jarvis no lo vuelven a bajar.'), h('li', {}, 'Android te va a mostrar "Instalar": es parte de Jarvis, sin ícono propio.')),
+    h('div', { class: 'barra-extra', hidden: true }, h('div', { class: 'barra' }, h('i', { style: 'width:0%' })), h('span', { class: 'tenue' }, '')),
+  ], [
+    { texto: viejo ? 'Actualizar' : 'Instalar', clase: 'principal', hacer: async () => { await instalarExtra(pendiente); return false; } },
+    ...(pendiente && !soloCelu() ? [{ texto: 'Que lo baje la PC', hacer: async () => { await pedirDescargaPC(pendiente.link, pendiente.modo, 'celular'); aviso('Lo baja la PC y el celular se lo trae.', { tipo: 'bien' }); } }] : []),
+    { texto: 'Ahora no', clase: 'texto', hacer: () => true },
+  ]);
+  return hoja;
 }
-async function instalarExtra() {
-  const oyente = await nativo.addListener('actualizacion', (p) => { if (p && p.pct >= 0) aviso(`Bajando el extra de descargas: ${p.pct} %`, { ms: 0 }); }).catch(() => null);
+async function instalarExtra(pendiente = null) {
+  const barra = $('.barra-extra'); const relleno = barra && barra.querySelector('i'); const texto = barra && barra.querySelector('span');
+  if (barra) { barra.hidden = false; texto.textContent = 'Bajando…'; }
+  const oyente = await nativo.addListener('actualizacion', (p) => { if (p && p.pct >= 0) { if (relleno) relleno.style.width = `${p.pct}%`; if (texto) texto.textContent = `Bajando… ${p.pct} %`; else aviso(`Bajando las descargas del celular: ${p.pct} %`, { ms: 0 }); } }).catch(() => null);
   try {
     const r = await nativo.actualizar({ url: URL_EXTRA });
-    if (r && r.permiso === false) aviso('Permití que Jarvis instale apps y volvé a tocar Instalar.', { ms: 8000 });
-    else aviso('Tocá "Instalar" en la pantalla de Android. Después ya podés bajar en el celular.', { ms: 8000 });
-  } catch (e) { aviso(`No pude bajar el extra: ${e.message}`, { tipo: 'mal', ms: 7000 }); }
+    if (r && r.permiso === false) { if (texto) texto.textContent = 'Permití que Jarvis instale apps (se abrió el ajuste) y volvé a tocar Instalar.'; return; }
+    if (texto) texto.textContent = 'Tocá "Instalar" en la pantalla de Android.';
+    guardado.escribir('extra.esperando', { cuando: Date.now(), pendiente });
+  } catch (e) { if (texto) texto.textContent = `No pude bajarlo: ${e.message}`; else aviso(`No pude bajarlo: ${e.message}`, { tipo: 'mal' }); }
   finally { if (oyente && oyente.remove) oyente.remove(); }
 }
+// Al volver del instalador de Android: si quedó instalado, se sigue con lo que estabas bajando.
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden || !MEDIOS || typeof MEDIOS.extraEstado !== 'function') return;
+  const esp = guardado.leer('extra.esperando', null);
+  if (!esp || Date.now() - esp.cuando > 30 * 60000) return;
+  const ex = await MEDIOS.extraEstado().catch(() => ({}));
+  if (!ex.instalado || ex.viejo) return;
+  guardado.escribir('extra.esperando', null);
+  if (hojaEd.open) hojaEd.close();
+  if (hojaActual === 'ajustes') pintarAjustes();
+  if (esp.pendiente) { aviso('Listo: ya se puede bajar en el celular. Sigo con lo tuyo.', { tipo: 'bien' }); bajarEnCelular(esp.pendiente.link, esp.pendiente.modo); }
+  else aviso('Listo: ya se puede bajar en el celular.', { tipo: 'bien' });
+});
 // Descargas que hace el propio celular: { id, nombre, modo, para: 'celular', estado, pct, error, enCelu: true }
 const descargasCelu = [];
 const todasLasDescargas = () => [...descargasCelu, ...descargas];
@@ -665,6 +697,7 @@ async function abrirDescargar(link = '') {
       guardado.escribir('descarga.como', como.value);
       const [modo, para] = como.value.split('-');
       const r = await pedirDescarga(l, modo, para);
+      if (r.esperando) return false; // quedó abierta la hoja del componente de descargas
       aviso(r.texto || 'Lo estoy bajando.', { tipo: 'bien', accion: { texto: 'Ver', hacer: () => irAUbicacion('raiz') } });
     } },
     { texto: 'Cancelar', clase: 'texto', hacer: () => true },
@@ -1218,6 +1251,7 @@ function mostrarVincular(mensaje = '', { volver = false, limpiar = true } = {}) 
   if (NATIVO) { $('#elegir-pc').hidden = false; $('#vincular-texto').textContent = 'En la misma Wi-Fi que la PC: Jarvis → Ajustes → Celular → Vincular un celular. Escribí acá el código.'; buscarParaVincular(); }
 }
 function mostrarApp() {
+  setTimeout(pintarMas, 0);
   $('#vincular').hidden = true; $('#bienvenida').hidden = true; $('#inicial').hidden = true;
   $('#app').hidden = false; $('#abajo').hidden = false;
   pintarCharla();
@@ -1361,7 +1395,7 @@ const TIPOS_W = {
   hoy: { nombre: 'Para hoy', grupo: 'Información', icono: 'calendario', tams: [2], altos: [1, 2], unico: true },
   hablar: { nombre: 'Hablale a Jarvis', detalle: 'Escribí o hablá, y la respuesta aparece ahí', grupo: 'Jarvis', icono: 'mic', tams: [2], altos: [1, 2], unico: true, opciones: ['voz'] },
   reloj: { nombre: 'Reloj', detalle: 'La hora y el día', grupo: 'Información', icono: 'reloj', tams: [1, 2], altos: [1, 2], unico: true },
-  clima: { nombre: 'Clima', detalle: 'El de tu ciudad (la de la PC)', grupo: 'Información', icono: 'sol', tams: [1, 2], altos: [1, 2], unico: true },
+  clima: { nombre: 'Clima', detalle: 'El de tu ciudad', grupo: 'Información', icono: 'sol', tams: [1, 2], altos: [1, 2], unico: true },
   agenda: { nombre: 'Próximos eventos', detalle: 'Tu calendario', grupo: 'Información', icono: 'calendario', tams: [1, 2], altos: [1, 2], unico: true },
   notas: { nombre: 'Recordatorios y notas', detalle: 'Lo que le pediste anotar', grupo: 'Información', icono: 'nota', tams: [1, 2], altos: [1, 2], unico: true },
   nota: { nombre: 'Nota rápida', detalle: 'Anotar algo de un toque', grupo: 'Jarvis', icono: 'nota', tams: [2], altos: [1], unico: true },
@@ -1423,7 +1457,12 @@ async function cargarInicio(forzar) {
     return;
   }
   pidiendoInicio = true;
-  try { datosInicio = await api('/api/inicio', { espera: 15000 }); ultimoInicio = Date.now(); guardado.escribir('inicio.datos', datosInicio); pintarInicio(); } catch {} finally { pidiendoInicio = false; }
+  try {
+    datosInicio = await api('/api/inicio', { espera: 15000 });
+    // Si la PC no tiene ciudad pero el celular sí, el clima lo trae el celular.
+    if ((!datosInicio.clima || datosInicio.clima.sinCiudad) && guardado.leer('ia.ciudad', '')) datosInicio.clima = await climaInicio();
+    ultimoInicio = Date.now(); guardado.escribir('inicio.datos', datosInicio); pintarInicio();
+  } catch {} finally { pidiendoInicio = false; }
 }
 setInterval(() => { if (!document.hidden && hojaActual === 'inicio' && (guardado.token || soloCelu())) { pintarInicio(); cargarInicio(); } }, 30000);
 // Le dice algo a Jarvis como si lo escribieras en la Charla.
@@ -1513,7 +1552,7 @@ function contenidoW(w) {
         if (!l && !campo.value.trim()) { try { l = linkDe(await navigator.clipboard.readText()); if (l) campo.value = l; } catch {} }
         if (!l) { aviso(campo.value.trim() ? 'Ese link no lo reconozco.' : 'Pegá un link primero.'); campo.focus(); return; }
         boton.disabled = true;
-        try { const r = await pedirDescarga(l, modo, para); campo.value = ''; aviso(r.texto || 'Lo estoy bajando.', { tipo: 'bien', accion: { texto: 'Ver', hacer: () => irAUbicacion('raiz') } }); }
+        try { const r = await pedirDescarga(l, modo, para); campo.value = ''; if (!r.esperando) aviso(r.texto || 'Lo estoy bajando.', { tipo: 'bien', accion: { texto: 'Ver', hacer: () => irAUbicacion('raiz') } }); }
         catch (x) { aviso(errorDe(x), { tipo: 'mal' }); } finally { boton.disabled = false; }
       };
       campo.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); boton.click(); } });
@@ -1541,7 +1580,7 @@ function contenidoW(w) {
     }
     case 'clima': {
       const c = datosInicio.clima;
-      if (!c || c.sinCiudad) return h('div', { class: 'w-info tenue' }, c && c.sinCiudad ? 'Falta tu ciudad (en la PC).' : 'Clima…');
+      if (!c || c.sinCiudad || c.error) return c && (c.sinCiudad || c.error) ? h('button', { type: 'button', class: 'w-info tenue w-falta', onclick: () => irA('ajustes') }, c.error ? 'No pude ver el clima. Revisá tu ciudad.' : 'Elegí tu ciudad para ver el clima') : h('div', { class: 'w-info tenue' }, 'Clima…');
       if (c.error) return h('div', { class: 'w-info tenue' }, 'El clima no respondió.');
       return h('button', { type: 'button', class: 'w-clima', onclick: () => decirAJarvis('¿Cómo está el clima?') },
         h('span', { class: 'w-ic', html: svg(ICONO_CIELO(c.codigo, c.dia), 30) }),
@@ -2255,6 +2294,19 @@ function fichas(sel, alCambiar) {
 // Más: lo que no se usa a cada rato. Sin explicaciones: el nombre alcanza.
 const itemMas = (ic, t, fn, extra) => h('button', { type: 'button', class: 'mas-item', onclick: fn }, h('span', { class: 'ic', html: svg(ic) }), h('span', { class: 'datos' }, h('b', {}, t), extra ? h('span', {}, extra) : null), h('span', { class: 'flecha', html: svg('atras', 16) }));
 function pintarMas() {
+  if (soloCelu()) { // sin PC: solo lo que anda en el celular
+    $('#mas-lista').replaceChildren(
+      h('h3', { class: 'sub' }, 'Hacer'),
+      itemMas('bajar', 'Descargar', () => abrirDescargar()),
+      ...(NATIVO ? [itemMas('clip', 'Editar un video', () => editarVideoDelTelefono())] : []),
+      h('h3', { class: 'sub' }, 'Organizar'),
+      itemMas('calendario', 'Recordatorios', () => verRecordatoriosCelu(), recordatoriosCelu().filter((x) => x.cuando > Date.now()).length ? `${recordatoriosCelu().filter((x) => x.cuando > Date.now()).length} pendientes` : ''),
+      itemMas('rayo', 'Rutinas', () => irA('rutinas')),
+      h('h3', { class: 'sub' }, 'Jarvis'),
+      itemMas('ajustes', 'Ajustes', () => irA('ajustes')),
+      itemMas('pc', 'Vincular tu PC', () => mostrarVincular('', { volver: true }), 'Si tenés Jarvis en Windows'));
+    return;
+  }
   $('#mas-lista').replaceChildren(
     h('h3', { class: 'sub' }, 'Hacer'),
     itemMas('bajar', 'Descargar', () => abrirDescargar()),
@@ -2269,6 +2321,28 @@ function pintarMas() {
   );
 }
 pintarMas();
+// Recordatorios del celular (sin PC): ver, agregar y borrar.
+function verRecordatoriosCelu() {
+  const lista = h('ul', { class: 'lista-rec' });
+  const pintarLista = () => {
+    const l = recordatoriosCelu().filter((x) => x.cuando > Date.now()).sort((a, b) => a.cuando - b.cuando);
+    lista.replaceChildren(...(l.length ? l.map((x) => h('li', {}, h('span', { class: 'datos' }, h('b', {}, x.texto), h('span', { class: 'tenue' }, new Date(x.cuando).toLocaleString('es-AR', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))),
+      h('button', { type: 'button', class: 'icono peligro', 'aria-label': `Borrar "${x.texto}"`, html: svg('cerrar', 18), onclick: () => { guardado.escribir('recordatorios.celu', recordatoriosCelu().filter((y) => y.id !== x.id)); sincronizarAvisos(); pintarLista(); pintarMas(); } })))
+      : [h('li', { class: 'tenue' }, 'No hay recordatorios. También se los podés pedir a Jarvis: "recordame sacar la ropa en 20 minutos".')]));
+  };
+  pintarLista();
+  const texto = entrada('', { placeholder: 'Qué te recuerdo', maxlength: '200', 'aria-label': 'Qué te recuerdo' });
+  const cuando = entrada('', { type: 'datetime-local', 'aria-label': 'Cuándo' });
+  editor('Recordatorios', [lista, h('h3', {}, 'Nuevo'), texto, cuando], [
+    { texto: 'Agregar', clase: 'principal', hacer: () => {
+      const t = texto.value.trim(); const c = new Date(cuando.value).getTime();
+      if (!t) throw new Error('¿Qué te recuerdo?'); if (!(c > Date.now())) throw new Error('Elegí un momento que no haya pasado.');
+      const l = recordatoriosCelu(); l.push({ id: `rc|${Date.now().toString(36)}|${c}`, cuando: c, titulo: 'Recordatorio', texto: t, tipo: 'recordatorio' });
+      guardado.escribir('recordatorios.celu', l); sincronizarAvisos(); texto.value = ''; cuando.value = ''; pintarLista(); pintarMas(); return false;
+    } },
+    { texto: 'Cerrar', clase: 'texto', hacer: () => true },
+  ]);
+}
 $('#arch-descargar').innerHTML = `${svg('bajar', 18)}<span>Descargar un video</span>`;
 $('#arch-descargar').addEventListener('click', () => abrirDescargar());
 document.querySelectorAll('.volver-mas').forEach((b) => { b.innerHTML = svg('atras', 22); b.addEventListener('click', () => irA('mas')); });
@@ -3377,17 +3451,90 @@ function armarTouchpad(tp) {
 
 // Energía: bloquear, suspender y apagar a la vista; reiniciar y cancelar, en "más".
 const confirmarEnergia = (tipo) => { const p = { suspender: '¿Suspender la PC?', apagar: '¿Apagar la PC? (en 20 segundos)', reiniciar: '¿Reiniciar la PC? (en 20 segundos)' }[tipo]; if (p && !confirm(p)) return; remoto({ tipo }, { avisar: true }); };
-// Wake-on-LAN: el celular manda el "paquete mágico" en la Wi-Fi de casa (la placa de red tiene que tenerlo activado).
+// Prender la PC. En la Wi-Fi de casa: Wake-on-LAN (el "paquete mágico" por la red). Desde afuera, ese paquete no llega
+// (la red de casa no deja entrar avisos de afuera), así que se usa lo que elegiste en "Prender la PC desde afuera":
+//  - app: abrir la app de un enchufe inteligente (con la BIOS en "prender al volver la luz").
+//  - link: llamar a una dirección (Home Assistant, IFTTT, la página del router…).
+//  - directo: mandar el paquete a tu dirección pública, si el router lo reenvía a la PC.
 async function prenderPC(boton) {
   const d = guardado.leer('despertar', null);
-  if (!d || !d.mac) { aviso('Todavía no sé prender esta PC: abrí la app una vez en casa con la PC prendida.', { tipo: 'mal', ms: 6000 }); return; }
+  const afuera = guardado.leer('prender.afuera', null);
+  let enWifi = true;
+  try { enWifi = !!(await nativo.enWifi()).wifi; } catch {}
   if (boton) boton.disabled = true;
   try {
-    await nativo.despertar({ mac: d.mac, broadcast: d.broadcast || '255.255.255.255' });
-    aviso('Le mandé la señal. En un ratito prende.', { tipo: 'bien', ms: 6000 });
+    if (!enWifi) {
+      if (!afuera) { configurarPrenderAfuera(true); return; }
+      await prenderDesdeAfuera(afuera, d);
+    } else {
+      if (!d || !d.mac) { aviso('Todavía no sé prender esta PC: abrí la app una vez en casa con la PC prendida.', { tipo: 'mal', ms: 6000 }); return; }
+      await nativo.despertar({ mac: d.mac, broadcast: d.broadcast || '255.255.255.255' });
+      // Por si esta Wi-Fi no es la de casa: si hay un camino de afuera que no abre otra app, también se usa.
+      if (afuera && afuera.tipo !== 'app') await prenderDesdeAfuera(afuera, d).catch(() => {});
+      aviso('Le mandé la señal. En un ratito prende.', { tipo: 'bien', ms: 6000, accion: afuera ? null : { texto: '¿Y desde afuera?', hacer: () => configurarPrenderAfuera() } });
+    }
     setTimeout(() => refrescar({ silencioso: true }), 25000);
-  } catch (e) { aviso(`No pude mandar la señal: ${e.message}`, { tipo: 'mal' }); }
+  } catch (e) { aviso(`No pude prenderla: ${e.message}`, { tipo: 'mal' }); }
   finally { if (boton) boton.disabled = false; }
+}
+async function prenderDesdeAfuera(afuera, d) {
+  if (afuera.tipo === 'app') {
+    await nativo.abrirApp({ paquete: afuera.paquete });
+    aviso(`Abrí ${afuera.app}: prendé el enchufe de la PC.`, { ms: 6000 });
+  } else if (afuera.tipo === 'link') {
+    await fetch(afuera.url, { method: 'POST', mode: 'no-cors' }); // la respuesta no se puede leer, pero el pedido sale
+    aviso('Listo: llamé a tu dirección para prender la PC.', { tipo: 'bien', ms: 6000 });
+  } else if (afuera.tipo === 'directo') {
+    if (!d || !d.mac) throw new Error('Todavía no sé la MAC de la PC: abrí la app una vez en casa con la PC prendida.');
+    await nativo.despertar({ mac: d.mac, broadcast: afuera.host, puerto: Number(afuera.puerto) || 9 });
+    aviso('Le mandé la señal a tu casa. Si el router la reenvía, en un ratito prende.', { tipo: 'bien', ms: 7000 });
+  }
+}
+// Cómo prender la PC desde afuera: tres caminos, con los pasos.
+async function configurarPrenderAfuera(porQueNoAnda = false) {
+  const actual = guardado.leer('prender.afuera', null) || { tipo: 'app' };
+  const apps = await cargarAppsCelu();
+  let tipo = actual.tipo;
+  const appC = entrada(actual.app || '', { placeholder: 'Tapo, Smart Life, eWeLink…', list: 'dl-apps', 'aria-label': 'App del enchufe' });
+  const urlC = entrada(actual.url || '', { placeholder: 'https://…', inputmode: 'url', 'aria-label': 'Dirección para prender' });
+  const hostC = entrada(actual.host || '', { placeholder: 'micasa.ddns.net o tu IP pública', 'aria-label': 'Dirección pública' });
+  const puertoC = entrada(actual.puerto || '9', { type: 'number', inputmode: 'numeric', 'aria-label': 'Puerto' });
+  const paneles = {
+    app: h('div', { class: 'campo-clave' },
+      h('ol', { class: 'pasos' },
+        h('li', {}, 'Enchufá la PC a un enchufe inteligente (Tapo, Smart Life, Sonoff…).'),
+        h('li', {}, 'En la BIOS, activá que prenda sola cuando vuelve la luz. En tu MSI: Settings → Advanced → Power Management Setup → Restore after AC Power Loss → Power On.'),
+        h('li', {}, 'Con la PC apagada, apagá y prendé el enchufe desde su app: la PC arranca.')),
+      h('label', {}, 'App del enchufe'), appC),
+    link: h('div', { class: 'campo-clave' },
+      h('p', { class: 'tenue' }, 'Si tenés algo en casa que puede prender la PC y se maneja con un link (Home Assistant, IFTTT, la función "Wake on LAN" de algunos routers), pegalo acá. Jarvis lo llama al tocar Prender.'),
+      urlC),
+    directo: h('div', { class: 'campo-clave' },
+      h('ol', { class: 'pasos' },
+        h('li', {}, 'En el router, reenviá un puerto UDP (por ejemplo, el 9) a la dirección de la PC en tu red.'),
+        h('li', {}, 'Si tu dirección pública cambia, usá un nombre de DDNS (muchos routers lo traen).'),
+        h('li', {}, 'Algunos routers y proveedores no lo permiten: si no prende, usá el enchufe.')),
+      h('label', {}, 'Dirección pública'), hostC, h('label', {}, 'Puerto'), puertoC),
+  };
+  const zona = h('div', {});
+  const opciones = h('div', { class: 'segmentado', role: 'radiogroup' });
+  const pintar = () => { opciones.querySelectorAll('button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.v === tipo))); zona.replaceChildren(paneles[tipo]); };
+  opciones.append(...[['app', 'Enchufe'], ['link', 'Un link'], ['directo', 'Router']].map(([v, t]) => h('button', { type: 'button', role: 'radio', 'data-v': v, onclick: () => { tipo = v; pintar(); } }, t)));
+  pintar();
+  editor('Prender la PC desde afuera', [
+    h('p', { class: 'tenue' }, porQueNoAnda ? 'Estás fuera de la Wi-Fi de casa: la señal para prender la PC no llega por internet. Elegí cómo prenderla desde afuera (se configura una vez).' : 'En la Wi-Fi de casa, Jarvis prende la PC solo. Desde afuera hace falta uno de estos caminos.'),
+    opciones, zona,
+  ], [
+    { texto: 'Guardar', clase: 'principal', hacer: async () => {
+      let x;
+      if (tipo === 'app') { const q = appC.value.trim().toLowerCase(); const a = apps.find((z) => z.nombre.toLowerCase() === q) || apps.find((z) => z.nombre.toLowerCase().includes(q)); if (!q || !a) throw new Error('Elegí la app del enchufe de la lista.'); x = { tipo, app: a.nombre, paquete: a.paquete }; }
+      else if (tipo === 'link') { const v = urlC.value.trim(); if (!/^https?:\/\/\S+$/.test(v)) throw new Error('Pegá un link que empiece con https://'); x = { tipo, url: v }; }
+      else { const hh = hostC.value.trim(); if (!/^[a-z0-9.-]+$/i.test(hh)) throw new Error('Escribí la dirección pública o el nombre de DDNS.'); x = { tipo, host: hh, puerto: Math.min(65535, Math.max(1, Number(puertoC.value) || 9)) }; }
+      guardado.escribir('prender.afuera', x); aviso('Listo: la próxima vez la prendo así desde afuera.', { tipo: 'bien' }); if (hojaActual === 'ajustes') pintarAjustes();
+    } },
+    ...(guardado.leer('prender.afuera', null) ? [{ texto: 'Quitar', clase: 'peligro', hacer: () => { guardado.escribir('prender.afuera', null); if (hojaActual === 'ajustes') pintarAjustes(); } }] : []),
+    { texto: 'Cerrar', clase: 'texto', hacer: () => true },
+  ]);
 }
 
 // ---------- Cámara de seguridad: hablar por los parlantes y vigilar ----------
@@ -3506,8 +3653,12 @@ function interruptor(valor, texto, info, alCambiar) {
 // ---------- Claves de IA propias del celular (Groq, Gemini) ----------
 // Gratis y sin tarjeta. Con ellas Jarvis entiende pedidos aunque no haya PC. Se prueban antes de guardarlas.
 const SERVICIOS_IA = {
-  groq: { nombre: 'Groq', base: 'https://api.groq.com/openai/v1', alta: 'https://console.groq.com/keys', ayuda: 'Entrá con tu cuenta de Google, tocá "Create API Key" y copiá la clave (empieza con gsk_).' },
-  gemini: { nombre: 'Gemini', base: 'https://generativelanguage.googleapis.com/v1beta/openai', alta: 'https://aistudio.google.com/apikey', ayuda: 'Entrá con tu cuenta de Google, tocá "Crear clave de API" y copiala.' },
+  groq: { nombre: 'Groq', base: 'https://api.groq.com/openai/v1', alta: 'https://console.groq.com/keys', sitio: 'console.groq.com',
+    que: 'Gratis y sin tarjeta. Es la más rápida (contesta en menos de un segundo) y tiene un cupo diario generoso para uso personal.',
+    pasos: ['Tocá "Abrir console.groq.com" (se abre el navegador).', 'Entrá con tu cuenta de Google (o creá una cuenta gratis).', 'Tocá "Create API Key", ponele cualquier nombre (por ejemplo, Jarvis) y tocá "Submit".', 'Copiá la clave que aparece (empieza con gsk_). Se muestra una sola vez.', 'Volvé a Jarvis, pegala abajo y tocá "Probar y guardar".'] },
+  gemini: { nombre: 'Gemini', base: 'https://generativelanguage.googleapis.com/v1beta/openai', alta: 'https://aistudio.google.com/apikey', sitio: 'aistudio.google.com',
+    que: 'Gratis, de Google. Sirve de respaldo si se acaba el cupo de Groq: cientos de pedidos gratis por día.',
+    pasos: ['Tocá "Abrir aistudio.google.com".', 'Entrá con tu cuenta de Google y aceptá los términos si te los pide.', 'Tocá "Crear clave de API" (Create API key) y elegí "Crear en un proyecto nuevo".', 'Copiá la clave.', 'Volvé a Jarvis, pegala abajo y tocá "Probar y guardar".'] },
 };
 async function probarClave(id, clave) {
   const k = String(clave || '').trim();
@@ -3547,8 +3698,10 @@ function campoClave(id, alListo) {
     try { const prov = await probarClave(id, c.value); guardarClave(prov); estadoC.textContent = `Lista: ${sv.nombre} funciona.`; c.value = ''; alListo(prov); }
     catch (e) { estadoC.textContent = e.message; } finally { probar.disabled = false; }
   } }, 'Probar y guardar');
-  return h('div', { class: 'campo-clave' }, h('p', { class: 'tenue' }, sv.ayuda),
-    h('button', { type: 'button', onclick: () => abrirEnlace(sv.alta).catch(() => {}) }, `Conseguir una clave de ${sv.nombre}`), c, probar, estadoC);
+  return h('div', { class: 'campo-clave' }, h('p', { class: 'tenue' }, sv.que),
+    h('ol', { class: 'pasos' }, ...sv.pasos.map((t) => h('li', {}, t))),
+    h('button', { type: 'button', onclick: () => abrirEnlace(sv.alta).catch(() => {}) }, `Abrir ${sv.sitio}`), c, probar, estadoC,
+    h('p', { class: 'tenue' }, 'La clave queda guardada solo en este celular.'));
 }
 function seccionClaves(seccion, fila) {
   const propias = guardado.leer('ia.propias', []) || [];
@@ -3581,7 +3734,7 @@ function pintarEstadoSolo() {
   if (pastilla.dataset.fase === 'dormido') fase('reposo');
 }
 function arrancarSolo() {
-  pintarEstadoSolo();
+  pintarEstadoSolo(); pintarMas();
   cargarInicio(true);
   sincronizarAvisos();
 }
@@ -3639,12 +3792,12 @@ function filaExtra(fila) {
   if (typeof MEDIOS.extraEstado !== 'function') return null;
   const caja = h('div', { class: 'fila' });
   const pie = h('span', {}, 'Revisando…');
-  const nodo = fila('Extra de descargas (yt-dlp y ffmpeg)', null, caja);
+  const nodo = fila('Descargas en el celular', null, caja);
   nodo.querySelector('.datos').append(pie);
   MEDIOS.extraEstado().then((ex) => {
-    pie.textContent = !ex.instalado ? 'No instalado: lo que bajás "al celular" lo baja la PC. Pesa ~35 MB.' : ex.viejo ? 'Hay una versión nueva.' : 'Instalado. Las actualizaciones de Jarvis no lo tocan.';
+    pie.textContent = !ex.instalado ? (soloCelu() ? 'Falta el componente (~35 MB) para bajar videos y audios.' : 'Falta el componente (~35 MB). Mientras, lo que bajás "al celular" lo baja la PC.') : ex.viejo ? 'Hay una versión nueva del componente.' : 'Listo. Las actualizaciones de Jarvis no lo vuelven a bajar.';
     const btn = (t, f) => h('button', { type: 'button', class: 'chico', onclick: async (ev) => { const b = ev.currentTarget; b.disabled = true; try { await f(); } catch (e) { aviso(e.message, { tipo: 'mal' }); } b.disabled = false; } }, t);
-    caja.replaceChildren(...(!ex.instalado || ex.viejo ? [btn(ex.viejo ? 'Actualizar' : 'Instalar', instalarExtra)] : [
+    caja.replaceChildren(...(!ex.instalado || ex.viejo ? [btn(ex.viejo ? 'Actualizar' : 'Instalar', () => ofrecerExtra(ex.viejo))] : [
       btn('Actualizar yt-dlp', async () => { const r = await MEDIOS.ytdlActualizar(); aviso(r.estado === 'actualizado' ? 'Listo: yt-dlp actualizado.' : 'yt-dlp ya estaba al día.', { tipo: 'bien' }); }),
       btn('Quitar', () => MEDIOS.extraQuitar())]), botonInfo('extra'));
   }).catch(() => { pie.textContent = 'Actualizá la app para usarlo.'; });
@@ -3655,7 +3808,8 @@ function pintarAjustes() {
   const pc = pcElegida();
   const vig = e.camara && e.camara.vigilando;
   const seccion = (titulo, ...hijos) => h('section', { class: 'grupo-ajustes' }, h('h3', {}, titulo), ...hijos.flat().filter(Boolean));
-  const fila = (nombre, valor, boton) => h('div', { class: 'ajuste-fila' }, h('span', { class: 'datos' }, h('b', {}, nombre), valor ? h('span', {}, valor) : null), boton || null);
+  // Si el control es un campo de texto, va abajo del título y a todo el ancho (al lado no entra y se pisaban).
+  const fila = (nombre, valor, boton) => h('div', { class: `ajuste-fila${boton && boton.tagName === 'INPUT' ? ' con-campo' : ''}` }, h('span', { class: 'datos' }, h('b', {}, nombre), valor ? h('span', {}, valor) : null), boton || null);
   $('#ajustes-cuerpo').replaceChildren(...[
     soloCelu() ? seccion('Tu PC',
       fila('Sin PC vinculada', 'Jarvis anda solo en el celular.', h('button', { type: 'button', class: 'chico principal', onclick: () => mostrarVincular('', { volver: true }) }, 'Vincular tu PC')),
@@ -3669,20 +3823,20 @@ function pintarAjustes() {
       cola.length ? fila(`${cola.length} ${cola.length === 1 ? 'pedido esperando' : 'pedidos esperando'}`, cola.map((x) => x.titulo).join(' · ').slice(0, 140),
         h('div', { class: 'fila' }, h('button', { type: 'button', class: 'chico', onclick: () => mandarCola() }, 'Mandar'), h('button', { type: 'button', class: 'chico texto peligro', onclick: () => { cola = []; guardado.escribir('cola', cola); pintarAjustes(); } }, 'Descartar'))) : null),
     NATIVO ? seccion('Avisos',
-      interruptor(avisosActivos(), 'Recordatorios y eventos', null, (v) => cambiarAvisos(v)),
-      interruptor(guardado.leer('alInstante', false), 'Avisos al instante', 'instante', async (v, c) => {
+      interruptor(avisosActivos(), soloCelu() ? 'Recordatorios' : 'Recordatorios y eventos', null, (v) => cambiarAvisos(v)),
+      soloCelu() ? null : interruptor(guardado.leer('alInstante', false), 'Avisos al instante', 'instante', async (v, c) => {
         if (v) await nativo.pedirPermisoAvisos().catch(() => {});
         guardado.escribir('alInstante', v);
         try { await nativo.avisosAlInstante({ activo: v, base: baseActual(), token: guardado.token }); } catch (er) { guardado.escribir('alInstante', false); c.checked = false; aviso(er.message, { tipo: 'mal' }); }
       }),
-      interruptor(!!guardado.leer('notisPC', false), 'Avisos del celular en la PC', 'notispc', async (v, c) => {
+      soloCelu() ? null : interruptor(!!guardado.leer('notisPC', false), 'Avisos del celular en la PC', 'notispc', async (v, c) => {
         try {
           const r = await nativo.notisPC({ activo: v });
           guardado.escribir('notisPC', v);
           if (v && !r.permiso) { aviso('Falta un permiso: en la lista, prendé "Jarvis".', { ms: 7000 }); await nativo.notisPermiso(); }
         } catch (er) { c.checked = false; aviso(er.message, { tipo: 'mal' }); }
       }),
-      guardado.leer('notisPC', false) ? fila('Apps que no se mandan', nombresExcluidos(), h('button', { type: 'button', class: 'chico', onclick: () => elegirExcluidas() }, 'Elegir')) : null) : null,
+      !soloCelu() && guardado.leer('notisPC', false) ? fila('Apps que no se mandan', nombresExcluidos(), h('button', { type: 'button', class: 'chico', onclick: () => elegirExcluidas() }, 'Elegir')) : null) : null,
     seccion('Jarvis en el celular',
       soloCelu() ? null : fila('Claves que comparte la PC', (guardado.leer('ia.proveedores', []) || []).length ? `${guardado.leer('ia.proveedores', []).map((p) => p.nombre).join(' y ')}` : 'Ninguna (en la PC: Ajustes → Celular)',
         h('div', { class: 'fila' }, h('button', { type: 'button', class: 'chico', onclick: async (ev) => { ev.currentTarget.disabled = true; await actualizarIA(); pintarAjustes(); } }, 'Actualizar'), botonInfo('cerebro'))),
@@ -3707,6 +3861,7 @@ function pintarAjustes() {
     seccion('La app',
       NATIVO ? fila(`Versión ${versionApp || '…'}`, ultimaConocida && versionApp && compararVersiones(ultimaConocida, versionApp) > 0 ? `Hay una nueva: ${ultimaConocida}` : '', h('button', { type: 'button', class: 'chico', onclick: () => buscarActualizacion({ avisarSiNoHay: true }) }, 'Buscar')) : null,
       soloCelu() ? null : fila('Este celular', (e.yo && e.yo.nombre) || '', h('button', { type: 'button', class: 'chico peligro', onclick: () => desvincular() }, 'Desvincular')),
+      NATIVO && !soloCelu() ? fila('Prender la PC desde afuera', (() => { const x = guardado.leer('prender.afuera', null); return !x ? 'Sin configurar: fuera de casa no la puede prender' : x.tipo === 'app' ? `Con el enchufe (${x.app})` : x.tipo === 'link' ? 'Con un link' : `Por el router (${x.host})`; })(), h('button', { type: 'button', class: 'chico', onclick: () => configurarPrenderAfuera() }, 'Configurar')) : null,
       fila('Privacidad', '', botonInfo('privacidad')))].filter(Boolean));
 }
 

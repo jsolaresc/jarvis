@@ -741,3 +741,29 @@ video { background: #000; }
 .opcion-inicio { display: grid; gap: 4px; text-align: left; padding: 18px; border-radius: 18px; background: var(--tarjeta); border: 1px solid var(--linea); color: inherit; }
 .opcion-inicio b { font-size: 18px; }
 .opcion-inicio span { color: var(--tenue); font-size: 14px; line-height: 1.4; }
+
+/* Revisión de Ajustes: el interruptor y su "i" en la misma fila; los campos de texto abajo del título */
+.ajuste { display: flex; align-items: center; gap: 8px; padding: 4px 0 8px; }
+.ajuste > .casilla { flex: 1; min-width: 0; margin-top: 4px !important; }
+.ajuste > .info, .ajuste > button.icono { flex: none; }
+.ajuste-fila.con-campo { display: grid; gap: 8px; }
+.ajuste-fila.con-campo > input { width: 100%; }
+.ajuste-fila > .fila { flex: none; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; max-width: 60%; }
+.ajuste-fila > button { flex: none; max-width: 50%; }
+/* Avisos del sistema en el Inicio: el botón abajo del texto, para que el texto tenga lugar */
+.aviso-sis { display: grid; grid-template-columns: auto 1fr auto; align-items: start; }
+.aviso-sis .as-texto { grid-column: 2; }
+.aviso-sis .as-botones { grid-column: 2 / 4; grid-row: 2; justify-content: space-between; }
+.aviso-sis .as-botones .icono { position: absolute; }
+.aviso-sis { position: relative; }
+.aviso-sis .as-botones .icono { top: 8px; right: 8px; }
+ol.pasos { margin: 0; padding-left: 20px; display: grid; gap: 6px; color: var(--tenue); font-size: var(--t-s); line-height: 1.45; }
+ol.pasos li::marker { color: var(--ojo); font-weight: 700; }
+.barra-extra { display: grid; gap: 6px; }
+.barra-extra .barra { height: 8px; border-radius: 4px; background: var(--linea); overflow: hidden; }
+.barra-extra .barra i { display: block; height: 100%; background: var(--ojo); transition: width .3s; }
+ul.pasos { margin: 0; padding-left: 20px; display: grid; gap: 4px; color: var(--tenue); font-size: var(--t-s); }
+.lista-rec { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.lista-rec li { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--linea); }
+.lista-rec .datos { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.w-falta { background: none; border: 0; color: var(--tenue); text-align: left; padding: 0; font: inherit; text-decoration: underline; text-underline-offset: 3px; }

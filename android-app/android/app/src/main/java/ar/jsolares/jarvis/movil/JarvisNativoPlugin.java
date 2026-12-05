@@ -313,6 +313,8 @@ public class JarvisNativoPlugin extends Plugin {
     public void despertar(PluginCall call) {
         String mac = call.getString("mac", "");
         String broadcast = call.getString("broadcast", "255.255.255.255");
+        // Desde afuera: una dirección pública (o de DDNS) y el puerto que el router reenvía a la PC.
+        final int puertoPedido = call.getInt("puerto", 0);
         String[] partes = mac.split("[:-]");
         if (partes.length != 6) { call.reject("Dirección MAC inválida."); return; }
         new Thread(() -> {
@@ -324,14 +326,33 @@ public class JarvisNativoPlugin extends Plugin {
                 for (int i = 6; i < paquete.length; i += 6) System.arraycopy(m, 0, paquete, i, 6);
                 try (java.net.DatagramSocket s = new java.net.DatagramSocket()) {
                     s.setBroadcast(true);
-                    for (String destino : new String[]{broadcast, "255.255.255.255"}) {
-                        java.net.InetAddress a = java.net.InetAddress.getByName(destino);
-                        for (int puerto : new int[]{9, 7}) s.send(new java.net.DatagramPacket(paquete, paquete.length, a, puerto));
+                    if (puertoPedido > 0) {
+                        java.net.InetAddress a = java.net.InetAddress.getByName(broadcast);
+                        for (int i = 0; i < 3; i++) s.send(new java.net.DatagramPacket(paquete, paquete.length, a, puertoPedido));
+                    } else {
+                        for (String destino : new String[]{broadcast, "255.255.255.255"}) {
+                            java.net.InetAddress a = java.net.InetAddress.getByName(destino);
+                            for (int puerto : new int[]{9, 7}) s.send(new java.net.DatagramPacket(paquete, paquete.length, a, puerto));
+                        }
                     }
                 }
                 call.resolve();
             } catch (Throwable t) { call.reject("No pude mandar la señal: " + t.getMessage()); }
         }).start();
+    }
+
+    /** ¿Estoy en una Wi-Fi? (para saber si el "paquete mágico" puede llegar a la PC de casa) */
+    @PluginMethod
+    public void enWifi(PluginCall call) {
+        boolean wifi = false;
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getContext().getSystemService(android.content.Context.CONNECTIVITY_SERVICE);
+            android.net.NetworkCapabilities nc = cm.getNetworkCapabilities(cm.getActiveNetwork());
+            wifi = nc != null && (nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) || nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET));
+        } catch (Exception ignorada) { }
+        JSObject r = new JSObject();
+        r.put("wifi", wifi);
+        call.resolve(r);
     }
 
     /** Huella, cara o bloqueo de pantalla (opcional, se prende en Ajustes). */

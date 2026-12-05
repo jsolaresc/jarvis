@@ -863,7 +863,7 @@ async function hasta(fn, ms = 20000, que = '') {
     await pS.click('#inicial .ini-pie button:text-is("Seguir")');
     await pS.fill('#inicial input[aria-label="Clave de Groq"]', 'gsk_prueba');
     await pS.screenshot({ path: path.join(SALIDA, '29-solo-clave.png'), fullPage: true });
-    await pS.click('#inicial .campo-clave button:has-text("Probar y guardar")');
+    await pS.click('#inicial .campo-clave button:text-is("Probar y guardar")');
     await hasta(() => pS.locator('#inicial .ini-ok').count(), 5000, 'clave probada');
     await pS.click('#inicial .ini-pie button:text-is("Seguir")');
     await pS.fill('#inicial input[aria-label="Tu ciudad"]', 'Buenos Aires');
@@ -881,6 +881,13 @@ async function hasta(fn, ms = 20000, que = '') {
     await pS.click('#abajo button[data-hoja="pc"]');
     await hasta(() => pS.locator('#pc-cuerpo button:has-text("Vincular tu PC")').count(), 5000, 'pestaña PC ofrece vincular');
     await pS.screenshot({ path: path.join(SALIDA, '31-solo-pc.png'), fullPage: true });
+    await pS.click('#abajo button[data-hoja="mas"]');
+    await hasta(() => pS.locator('#mas-lista button:has-text("Recordatorios")').count(), 5000, 'Más sin PC');
+    assert.strictEqual(await pS.locator('#mas-lista button:has-text("WhatsApp")').count(), 0, 'sin PC no ofrece WhatsApp de la PC');
+    await pS.screenshot({ path: path.join(SALIDA, '32-solo-mas.png'), fullPage: true });
+    await pS.click('#mas-lista button:has-text("Ajustes")');
+    await hasta(() => pS.locator('#ajustes-cuerpo h3:has-text("Tus claves de IA")').count(), 5000, 'Ajustes sin PC');
+    await pS.screenshot({ path: path.join(SALIDA, '33-solo-ajustes.png'), fullPage: true });
     await ctxA.close();
 
     // La PC lo desvincula: el celular vuelve a pedir código.
