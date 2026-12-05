@@ -22,6 +22,20 @@
 
   <div id="aviso" role="status" hidden></div>
 
+  <!-- Primera vez: con PC o desde cero -->
+  <main id="bienvenida" class="inicial" hidden>
+    <h1>Hola, soy Jarvis</h1>
+    <p>¿Cómo empezamos?</p>
+    <button type="button" id="bv-pc" class="opcion-inicio">
+      <b>Tengo Jarvis en mi PC</b>
+      <span>Vinculás el celular y copio todo de la PC: tus claves de IA, tu nombre y tu ciudad. Después anda aunque la PC esté apagada.</span>
+    </button>
+    <button type="button" id="bv-cero" class="opcion-inicio">
+      <b>Empezar de cero</b>
+      <span>Sin PC. Te pido una clave gratuita de IA y listo. Si más adelante instalás Jarvis en una PC, la vinculás desde Ajustes.</span>
+    </button>
+  </main>
+
   <!-- Vincular -->
   <main id="vincular" hidden>
     <h1>Vinculá este celular con tu PC</h1>
@@ -46,7 +60,7 @@
       <p id="error-vincular" class="error" role="alert"></p>
     </form>
     <div class="sin-pc-opcion">
-      <button type="button" id="usar-solo" class="texto" hidden>No tengo Jarvis en una PC: usarlo solo en el celular</button>
+      <button type="button" id="usar-solo" class="texto" hidden>Empezar de cero, sin PC</button>
       <button type="button" id="volver-solo" class="texto" hidden>Volver</button>
     </div>
   </main>

@@ -382,8 +382,21 @@ $('#form-texto').addEventListener('submit', (e) => { e.preventDefault(); const t
 // Primero tus claves propias (cargadas en el celular), después las que comparte la PC.
 const provsIA = () => [...(guardado.leer('ia.propias', []) || []), ...(guardado.leer('ia.proveedores', []) || [])];
 const iaDisponible = () => provsIA().length > 0;
+// "Copiar todo de la PC": claves de IA, nombre y ciudad. Corre solo (al vincular y una vez por hora), así un celular
+// que ya estaba vinculado queda listo para andar sin la PC sin preguntarle nada a nadie.
 async function actualizarIA() {
-  try { const r = await api('/api/ia', { espera: 20000 }); guardado.escribir('ia.proveedores', r.proveedores || []); guardado.escribir('ia.cuando', Date.now()); } catch {}
+  try {
+    const r = await api('/api/ia', { espera: 20000 });
+    guardado.escribir('ia.proveedores', r.proveedores || []); guardado.escribir('ia.cuando', Date.now());
+    const p = r.perfil || {};
+    if (p.nombre && !guardado.leer('nombre', '')) guardado.escribir('nombre', p.nombre);
+    if (p.ciudad && !guardado.leer('ia.ciudad', '')) guardado.escribir('ia.ciudad', p.ciudad);
+    if (guardado.leer('copiarAvisar', false)) {
+      guardado.escribir('copiarAvisar', false);
+      const que = [(r.proveedores || []).length ? 'tus claves de IA' : '', p.nombre ? 'tu nombre' : '', p.ciudad ? 'tu ciudad' : ''].filter(Boolean);
+      if (que.length) aviso(`Copié de la PC ${que.join(', ').replace(/, ([^,]*)$/, ' y $1')}: el celular también anda con la PC apagada.`, { tipo: 'bien', ms: 8000 });
+    }
+  } catch {}
 }
 async function httpIA(url, { metodo = 'GET', cabeceras = {}, cuerpo, espera = 60000 } = {}) {
   if (NATIVO && nativo.http) {
@@ -1154,6 +1167,14 @@ async function desvincular() {
   try { await api('/api/desvincular', { metodo: 'POST' }); } catch {}
   guardado.token = ''; charla = []; guardado.escribir('charla', []);
   if (NATIVO) guardado.escribir('pc', null);
+  // Lo que se copió de la PC se queda: el celular puede seguir solo con esas claves.
+  const copiadas = guardado.leer('ia.proveedores', []) || [];
+  if (NATIVO && copiadas.length) {
+    const propias = guardado.leer('ia.propias', []) || [];
+    guardado.escribir('ia.propias', [...propias, ...copiadas.filter((c) => !propias.some((x) => x.id === c.id))]);
+    guardado.escribir('ia.proveedores', []);
+    if (confirm('Listo, quedó desvinculado. ¿Seguís usando Jarvis solo en el celular, con las claves que copiaste de la PC?')) { guardado.escribir('solo', true); mostrarApp(); arrancarSolo(); return; }
+  }
   mostrarVincular('Listo, este celular quedó desvinculado.');
 }
 // Subir archivos del celular a una carpeta de la PC desde el "+" de la Charla.
@@ -1175,8 +1196,15 @@ $('#chat-archivo').addEventListener('change', async (e) => {
 });
 
 // ---------- Vincular ----------
-function mostrarVincular(mensaje = '', { volver = false } = {}) {
-  $('#app').hidden = true; $('#abajo').hidden = true; $('#inicial').hidden = true;
+// Primera vez en la app de Android: ¿tenés Jarvis en la PC (vincular y copiar todo) o empezás de cero?
+function mostrarBienvenida() {
+  $('#app').hidden = true; $('#abajo').hidden = true; $('#inicial').hidden = true; $('#vincular').hidden = true;
+  $('#bienvenida').hidden = false;
+  $('#pc').textContent = 'Jarvis'; $('#estado-pc').textContent = 'Bienvenido';
+  fase('reposo');
+}
+function mostrarVincular(mensaje = '', { volver = false, limpiar = true } = {}) {
+  $('#app').hidden = true; $('#abajo').hidden = true; $('#inicial').hidden = true; $('#bienvenida').hidden = true;
   $('#vincular').hidden = false;
   $('#usar-solo').hidden = !NATIVO || volver;
   $('#volver-solo').hidden = !volver;
@@ -1184,19 +1212,21 @@ function mostrarVincular(mensaje = '', { volver = false } = {}) {
   $('#estado-pc').textContent = 'Sin vincular';
   $('#error-vincular').textContent = mensaje;
   campoCodigo.value = '';
-  aviso('');
+  if (limpiar) aviso('');
   clearInterval(relojEstado);
   fase('reposo');
   if (NATIVO) { $('#elegir-pc').hidden = false; $('#vincular-texto').textContent = 'En la misma Wi-Fi que la PC: Jarvis → Ajustes → Celular → Vincular un celular. Escribí acá el código.'; buscarParaVincular(); }
 }
 function mostrarApp() {
-  $('#vincular').hidden = true;
+  $('#vincular').hidden = true; $('#bienvenida').hidden = true; $('#inicial').hidden = true;
   $('#app').hidden = false; $('#abajo').hidden = false;
   pintarCharla();
   irA('inicio'); // siempre arranca en Inicio (y "atrás" vuelve acá)
 }
 const campoCodigo = $('#codigo');
 $('#usar-solo').addEventListener('click', () => configurarSolo());
+$('#bv-pc').addEventListener('click', () => { mostrarVincular('', { limpiar: false }); $('#volver-solo').hidden = true; $('#usar-solo').hidden = false; });
+$('#bv-cero').addEventListener('click', () => { $('#bienvenida').hidden = true; configurarSolo(); });
 $('#volver-solo').addEventListener('click', () => { mostrarApp(); arrancarSolo(); });
 campoCodigo.addEventListener('input', () => { const d = campoCodigo.value.replace(/\D/g, '').slice(0, 6); campoCodigo.value = d.length > 3 ? `${d.slice(0, 3)} ${d.slice(3)}` : d; });
 // En la app de Android: elegir la PC (se busca sola en la Wi-Fi, o se escribe su dirección).
@@ -1240,6 +1270,7 @@ $('#form-vincular').addEventListener('submit', async (e) => {
     const r = await api('/api/vincular', { metodo: 'POST', base: pc ? pc.base : undefined, cuerpo: { codigo, nombre: $('#nombre-cel').value.trim() || nombrePorDefecto() } });
     if (pc) guardado.escribir('pc', pc);
     guardado.token = r.token;
+    guardado.escribir('ia.cuando', 0); guardado.escribir('copiarAvisar', true); guardado.escribir('solo', false); // copiar todo de la PC al toque
     if (!NATIVO) history.replaceState(null, '', '/');
     fase('ok', 1400);
     mostrarApp();
@@ -3562,7 +3593,7 @@ function configurarSolo() {
   const pasos = ['nombre', 'clave', 'ciudad', 'extra'];
   let i = 0;
   const pie = (siguiente, { saltear = null } = {}) => h('div', { class: 'ini-pie' },
-    h('button', { type: 'button', class: 'texto', onclick: () => { if (i === 0) { caja.hidden = true; $('#vincular').hidden = false; } else { i--; pintar(); } } }, i === 0 ? 'Volver' : 'Atrás'),
+    h('button', { type: 'button', class: 'texto', onclick: () => { if (i === 0) { caja.hidden = true; mostrarBienvenida(); } else { i--; pintar(); } } }, i === 0 ? 'Volver' : 'Atrás'),
     saltear ? h('button', { type: 'button', class: 'texto', onclick: saltear }, 'Más tarde') : null,
     h('button', { type: 'button', class: 'principal', onclick: siguiente }, i === pasos.length - 1 ? 'Empezar' : 'Seguir'));
   const avanzar = () => { if (i < pasos.length - 1) { i++; pintar(); } else terminar(); };
@@ -4092,7 +4123,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && gu
     return;
   }
   if (!guardado.token && guardado.leer('solo', false)) { mostrarApp(); arrancarSolo(); return; }
-  if (!guardado.token) { mostrarVincular(); $('#nombre-cel').value = nombrePorDefecto(); return; }
+  if (!guardado.token) { $('#nombre-cel').value = nombrePorDefecto(); if (NATIVO) mostrarBienvenida(); else mostrarVincular(); return; }
   mostrarApp();
   // Llegó desde "Compartir" de otra app (YouTube, Instagram…): a Descargar con el link puesto.
   const q = new URLSearchParams(location.search);

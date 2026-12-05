@@ -738,3 +738,6 @@ video { background: #000; }
 .ini-pie .principal { min-width: 120px; }
 .campo-clave { display: grid; gap: 8px; }
 .d-como.solo { grid-template-columns: 1fr; }
+.opcion-inicio { display: grid; gap: 4px; text-align: left; padding: 18px; border-radius: 18px; background: var(--tarjeta); border: 1px solid var(--linea); color: inherit; }
+.opcion-inicio b { font-size: 18px; }
+.opcion-inicio span { color: var(--tenue); font-size: 14px; line-height: 1.4; }

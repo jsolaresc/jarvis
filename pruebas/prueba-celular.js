@@ -50,6 +50,7 @@ celular.configurar({
   recortar: async (a, t) => { hecho.push(['recortar', path.basename(a), t.desde, t.hasta, t.reemplazar, JSON.stringify(t.edicion)]); return 'Recortado'; },
   enviarRecorte: async (a, t, c) => { hecho.push(['enviarRecorte', path.basename(a), c, JSON.stringify(t.edicion)]); return `Recorte a ${c}`; },
   renombrarClip: (a, n) => { hecho.push(['renombrar', path.basename(a), n]); return path.join(path.dirname(a), `${n}.mp4`); },
+  perfil: () => ({ nombre: 'Joaquín', ciudad: 'Buenos Aires' }),
   iaParaCelular: async () => [{ id: 'groq', nombre: 'Groq', base: 'https://api.groq.com/openai/v1', clave: 'gsk_prueba', modelos: ['openai/gpt-oss-120b'] }],
   notificacionDelCelular: (n, q) => { hecho.push(['noti', n.app, n.titulo, n.texto, q.id]); return 'avisar'; },
   miniatura: async () => `data:image/jpeg;base64,${Buffer.from('jpg-de-mentira').toString('base64')}`,
@@ -264,6 +265,7 @@ prueba('avisos del celular en la PC: llegan con la app y lo que dice', async () 
 prueba('el cerebro del celular recibe las claves; la PC le encarga descargas', async () => {
   const ia = await jsonDe(await pedir('/api/ia', { token }));
   assert.deepStrictEqual(ia.dato.proveedores.map((p) => [p.id, p.modelos[0]]), [['groq', 'openai/gpt-oss-120b']]);
+  assert.deepStrictEqual(ia.dato.perfil, { nombre: 'Joaquín', ciudad: 'Buenos Aires' }, 'también el nombre y la ciudad');
   const n = celular.encargarDescarga({ url: 'https://youtu.be/abc', modo: 'audio' });
   assert.ok(n >= 1);
   const e1 = await jsonDe(await pedir('/api/estado', { token }));

@@ -1609,6 +1609,7 @@ celular.configurar({
     } catch (e) { historial.terminar(entrada, { respuesta: e.message, ok: false }); throw e; }
   },
   // Lo que avisa el celular: entra como cualquier otro aviso (origen 'celular'), con sus reglas, y no se repite lo mismo seguido.
+  perfil: () => { const c = leerConfig(); return { nombre: c.usuario || '', ciudad: c.ciudad || '' }; },
   iaParaCelular: async () => ((leerConfig().celular || {}).iaPropia === false ? [] : require('./pensar').paraCelular()),
   notificacionDelCelular: (n, quien) => {
     const clave = `celular|${n.paquete || n.app}|${n.titulo}|${n.texto}`;

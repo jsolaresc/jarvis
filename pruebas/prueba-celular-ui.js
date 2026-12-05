@@ -562,6 +562,9 @@ async function hasta(fn, ms = 20000, que = '') {
     pA.on('console', (m) => { if (m.type() === 'error' && !/ERR_CONNECTION_REFUSED|ERR_FAILED|status of 404/.test(m.text())) errores.push(`android: ${m.text()}`); });
     pA.on('pageerror', (e) => errores.push(`android: ${e.message}`));
     await pA.goto('http://localhost/index.html');
+    await hasta(() => pA.locator('#bienvenida:not([hidden])').count(), 5000, 'android: bienvenida (con PC o de cero)');
+    await pA.screenshot({ path: path.join(SALIDA, '12b-android-bienvenida.png') });
+    await pA.click('#bv-pc');
     await hasta(() => pA.locator('#vincular:not([hidden])').count(), 5000, 'android: pantalla de vincular');
     await hasta(() => pA.locator(`#lista-pcs button:has-text("${IP_PC}")`).count(), 20000, 'android: encuentra la PC en la Wi-Fi');
     assert.strictEqual(await pA.locator('#lista-pcs button').count(), 1, 'una sola PC');
@@ -854,8 +857,8 @@ async function hasta(fn, ms = 20000, que = '') {
         return { status: 200, cuerpo: JSON.stringify({ choices: [{ message: msg }] }) };
       };
     });
-    await hasta(() => pS.locator('#usar-solo:not([hidden])').count(), 5000, 'opción de usar sin PC');
-    await pS.click('#usar-solo');
+    await hasta(() => pS.locator('#bienvenida:not([hidden])').count(), 5000, 'bienvenida');
+    await pS.click('#bv-cero');
     await pS.fill('#inicial input[aria-label="Tu nombre"]', 'Joaco');
     await pS.click('#inicial .ini-pie button:text-is("Seguir")');
     await pS.fill('#inicial input[aria-label="Clave de Groq"]', 'gsk_prueba');

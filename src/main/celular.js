@@ -508,7 +508,8 @@ async function atender(req, res, { casa = false } = {}) {
     }
     // Descargar con yt-dlp en la PC: para dejarlo en la PC o para que el celular se lo lleve.
     // El cerebro del celular: tus claves de IA en la nube, para que la app entienda pedidos sin la PC (si lo permitís en la PC).
-    if (ruta === '/api/ia' && metodo === 'GET') { json(res, 200, { proveedores: await puente.iaParaCelular(yo) || [] }); return; }
+    // Junto con las claves, tu nombre y tu ciudad: así el celular queda configurado igual que la PC ("copiar todo").
+    if (ruta === '/api/ia' && metodo === 'GET') { json(res, 200, { proveedores: await puente.iaParaCelular(yo) || [], perfil: (puente.perfil && puente.perfil()) || {} }); return; }
     // Una notificación del celular (la manda la app de Android si prendiste "Avisos del celular en la PC").
     if (ruta === '/api/notificaciones' && metodo === 'POST') {
       const b = await leerCuerpo(req);
