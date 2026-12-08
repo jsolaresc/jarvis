@@ -672,7 +672,8 @@ async function hasta(fn, ms = 20000, que = '') {
     await pA.click('#enviar');
     await hasta(async () => /^Modo juego/.test(await pA.locator('#mensajes li.jarvis:not(.pensando)').last().textContent()), 30000, 'android: respuesta desde afuera');
     assert.ok(pedidosPublica > 0, 'fue por la dirección pública');
-    await hasta(async () => /desde afuera/.test(await pA.textContent('#estado-pc')), 15000, 'android: dice "desde afuera"');
+    await hasta(() => pA.locator('#ind-wifi[hidden]').count(), 15000, 'android: sin el ícono de Wi-Fi (no está en la misma red)');
+    assert.ok(!/afuera|en casa/i.test(await pA.textContent('#estado-pc')), 'no habla de "afuera" ni "en casa"');
     await pA.screenshot({ path: path.join(SALIDA, '17-android-desde-afuera.png') });
     enCasa = true;
     await notch.evaluate((c) => window.jarvis.pedir('cfg:guardar', c), { ...cfgAntes, celular: { ...cfgAntes.celular, afuera: false }, modo: 'normal' });
@@ -687,7 +688,7 @@ async function hasta(fn, ms = 20000, que = '') {
     await pA.click('.mas-item:has-text("Ajustes")');
     await hasta(() => pA.locator('#s-ajustes:not([hidden]) .grupo-ajustes').count(), 5000, 'android: Ajustes');
     assert.ok(await pA.locator('.grupo-ajustes h3:text-is("Seguridad")').count(), 'sección Seguridad');
-    assert.ok(await pA.locator('.ajuste-fila:has-text("Desde afuera"):has-text("jarvis-pc.tail1234.ts.net")').count(), 'Ajustes muestra la dirección de afuera');
+    assert.ok(!/desde afuera|en casa/i.test(await pA.textContent('#ajustes-cuerpo')), 'Ajustes no habla de "desde afuera" ni "en casa"');
     await pA.locator('.ajuste label:has-text("Avisos al instante") input').check();
     await hasta(() => pA.evaluate(() => window.androidFalso.alInstante && window.androidFalso.alInstante.activo), 3000, 'android: avisos al instante');
     await pA.locator('.ajuste label:has-text("Pedir la huella") input').check();

@@ -50,6 +50,7 @@ celular.configurar({
   recortar: async (a, t) => { hecho.push(['recortar', path.basename(a), t.desde, t.hasta, t.reemplazar, JSON.stringify(t.edicion)]); return 'Recortado'; },
   enviarRecorte: async (a, t, c) => { hecho.push(['enviarRecorte', path.basename(a), c, JSON.stringify(t.edicion)]); return `Recorte a ${c}`; },
   renombrarClip: (a, n) => { hecho.push(['renombrar', path.basename(a), n]); return path.join(path.dirname(a), `${n}.mp4`); },
+  anotar: (t) => { hecho.push(['anotar', t]); },
   perfil: () => ({ nombre: 'Joaquín', ciudad: 'Buenos Aires' }),
   iaParaCelular: async () => [{ id: 'groq', nombre: 'Groq', base: 'https://api.groq.com/openai/v1', clave: 'gsk_prueba', modelos: ['openai/gpt-oss-120b'] }],
   notificacionDelCelular: (n, q) => { hecho.push(['noti', n.app, n.titulo, n.texto, q.id]); return 'avisar'; },

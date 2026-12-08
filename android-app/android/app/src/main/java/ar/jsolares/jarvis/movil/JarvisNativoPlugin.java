@@ -341,6 +341,55 @@ public class JarvisNativoPlugin extends Plugin {
         }).start();
     }
 
+    /**
+     * Por qué se cerró la app las últimas veces (Android 11+): si fue un "no responde" (ANR) o un error, con el
+     * detalle que guarda Android (para un ANR, el comienzo de lo que estaba haciendo la app). Más lo que anotó la app.
+     */
+    @PluginMethod
+    public void cierres(PluginCall call) {
+        JSONArray lista = new JSONArray();
+        try {
+            String propio = Avisos.prefs(getContext()).getString("ultimoCierre", "");
+            if (!propio.isEmpty()) {
+                String[] x = propio.split("\\|");
+                JSONObject o = new JSONObject();
+                o.put("motivo", "pantalla"); o.put("texto", x[0]); o.put("cuando", x.length > 1 ? Long.parseLong(x[1]) : 0);
+                lista.put(o);
+            }
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.app.ActivityManager am = (android.app.ActivityManager) getContext().getSystemService(android.content.Context.ACTIVITY_SERVICE);
+                for (android.app.ApplicationExitInfo e : am.getHistoricalProcessExitReasons(getContext().getPackageName(), 0, 8)) {
+                    int r = e.getReason();
+                    String motivo = r == android.app.ApplicationExitInfo.REASON_ANR ? "anr" : r == android.app.ApplicationExitInfo.REASON_CRASH ? "error" : r == android.app.ApplicationExitInfo.REASON_CRASH_NATIVE ? "error_nativo" : r == android.app.ApplicationExitInfo.REASON_LOW_MEMORY ? "memoria" : null;
+                    if (motivo == null) continue;
+                    JSONObject o = new JSONObject();
+                    o.put("motivo", motivo);
+                    o.put("cuando", e.getTimestamp());
+                    o.put("texto", String.valueOf(e.getDescription()));
+                    o.put("proceso", e.getProcessName());
+                    if (r == android.app.ApplicationExitInfo.REASON_ANR) {
+                        try (java.io.InputStream in = e.getTraceInputStream()) {
+                            if (in != null) {
+                                java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(in));
+                                StringBuilder sb = new StringBuilder(); boolean enMain = false; int n = 0;
+                                for (String l; (l = br.readLine()) != null && n < 40; ) {
+                                    if (l.startsWith("\"main\"")) enMain = true;
+                                    else if (enMain && l.trim().isEmpty()) break;
+                                    if (enMain) { sb.append(l).append('\n'); n++; }
+                                }
+                                o.put("traza", sb.toString());
+                            }
+                        } catch (Exception ignorada) { }
+                    }
+                    lista.put(o);
+                }
+            }
+        } catch (Exception ignorada) { }
+        JSObject r = new JSObject();
+        r.put("cierres", lista);
+        call.resolve(r);
+    }
+
     /** ¿Estoy en una Wi-Fi? (para saber si el "paquete mágico" puede llegar a la PC de casa) */
     @PluginMethod
     public void enWifi(PluginCall call) {

@@ -33,7 +33,8 @@ public class AvisosWorker extends Worker {
         if (r == null) return Result.success();
         if (p.getBoolean("activos", true)) Avisos.programar(getApplicationContext(), r.optJSONArray("avisos") != null ? r.optJSONArray("avisos") : new org.json.JSONArray());
         enviarPresencia(enCasa ? base : publica, token, enCasa);
-        AlInstanteService.aplicar(getApplicationContext()); // por si Android lo cerró
+        // (Ya no se rearranca acá el servicio de avisos al instante: desde segundo plano Android lo puede rechazar a
+        // medias y la app queda "sin responder". Se rearranca al abrir la app o al reiniciar el celular.)
         return Result.success();
     }
 

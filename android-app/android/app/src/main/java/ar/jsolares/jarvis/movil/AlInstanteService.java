@@ -31,6 +31,7 @@ public class AlInstanteService extends Service {
     static final String CANAL_FIJO = "conexion";
     static final String CANAL = "al-instante";
     private volatile boolean seguir = false;
+    private boolean fallo = false;
     private Thread hilo;
 
     public static void aplicar(Context c) {
@@ -67,13 +68,20 @@ public class AlInstanteService extends Service {
             .setOngoing(true)
             .setContentIntent(PendingIntent.getActivity(this, 1, abrir, PendingIntent.FLAG_IMMUTABLE))
             .build();
-        if (Build.VERSION.SDK_INT >= 34) startForeground(4702, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-        else startForeground(4702, n);
+        // Si Android no deja ponerlo en primer plano (pasa en segundo plano o con ahorro de batería), se cierra
+        // prolijo en vez de dejar la app "sin responder".
+        try {
+            if (Build.VERSION.SDK_INT >= 34) startForeground(4702, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+            else startForeground(4702, n);
+        } catch (Exception e) {
+            fallo = true;
+            stopSelf();
+        }
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (!Avisos.prefs(this).getBoolean("alInstante", false)) { stopSelf(); return START_NOT_STICKY; }
+        if (fallo || !Avisos.prefs(this).getBoolean("alInstante", false)) { stopSelf(); return START_NOT_STICKY; }
         if (hilo == null || !hilo.isAlive()) {
             seguir = true;
             hilo = new Thread(this::escuchar, "jarvis-al-instante");

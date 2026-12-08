@@ -507,6 +507,15 @@ async function atender(req, res, { casa = false } = {}) {
       return;
     }
     // Descargar con yt-dlp en la PC: para dejarlo en la PC o para que el celular se lo lleve.
+    // La app del celular se cerró sola (no respondía o falló): queda en el Historial de la PC para poder ver el motivo.
+    if (ruta === '/api/diagnostico' && metodo === 'POST') {
+      const b = await leerCuerpo(req);
+      for (const x of (Array.isArray(b.cierres) ? b.cierres : []).slice(0, 5)) {
+        puente.anotar(`App del celular (${yo.nombre}): se cerró sola (${String(x.motivo || '?').slice(0, 20)}) el ${new Date(Number(x.cuando) || Date.now()).toLocaleString('es-AR')}. ${String(x.texto || '').slice(0, 300)}${x.traza ? `\n${String(x.traza).slice(0, 2500)}` : ''}`);
+      }
+      json(res, 200, { ok: true });
+      return;
+    }
     // El cerebro del celular: tus claves de IA en la nube, para que la app entienda pedidos sin la PC (si lo permitís en la PC).
     // Junto con las claves, tu nombre y tu ciudad: así el celular queda configurado igual que la PC ("copiar todo").
     if (ruta === '/api/ia' && metodo === 'GET') { json(res, 200, { proveedores: await puente.iaParaCelular(yo) || [], perfil: (puente.perfil && puente.perfil()) || {} }); return; }

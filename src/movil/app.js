@@ -125,6 +125,23 @@ const guardado = {
 const pcElegida = () => (NATIVO ? guardado.leer('pc', null) : null);
 // Desde afuera: la PC tiene una dirección pública https (Tailscale Funnel, en la PC). El celular entra con sus datos, sin VPN.
 let modoAfuera = false; let baseAfuera = '';
+// ¿El celular está con datos móviles? (solo para avisar antes de pasar archivos grandes)
+let conDatos = false;
+// Si la app se cerró sola la última vez (no respondía o falló), se guarda el motivo que da Android y se manda al
+// Historial de la PC: así se puede ver qué pasó.
+async function revisarCierres() {
+  if (!NATIVO || !nativo.cierres) return;
+  try {
+    const visto = guardado.leer('cierres.visto', 0);
+    const nuevos = ((await nativo.cierres()).cierres || []).filter((x) => Number(x.cuando) > visto);
+    if (!nuevos.length) return;
+    guardado.escribir('cierres', [...nuevos, ...guardado.leer('cierres', [])].slice(0, 5));
+    guardado.escribir('cierres.visto', Math.max(...nuevos.map((x) => Number(x.cuando) || 0)));
+    if (guardado.token) api('/api/diagnostico', { metodo: 'POST', cuerpo: { cierres: nuevos } }).catch(() => {});
+  } catch {}
+}
+setTimeout(revisarCierres, 4000);
+async function revisarRed() { if (!NATIVO || !nativo.enWifi) return; try { conDatos = !(await nativo.enWifi()).wifi; } catch {} }
 const baseActual = () => { const pc = pcElegida(); return !pc ? '' : modoAfuera && baseAfuera ? baseAfuera : pc.base; };
 const u = (ruta) => { const b = baseActual(); return b && typeof ruta === 'string' && ruta.startsWith('/api/') ? b + ruta : ruta; };
 // Videos, audios y miniaturas: en la app de Android pasan por la propia app (https://localhost/pc/…), que se los pide a la PC.
@@ -242,6 +259,7 @@ let estado = null;
 let conectado = false;
 let ultimaSincro = 0;
 async function refrescar({ silencioso = false } = {}) {
+  revisarRed();
   if (soloCelu()) { pintarEstadoSolo(); return; }
   try {
     estado = await api('/api/estado', { espera: 8000 });
@@ -250,7 +268,8 @@ async function refrescar({ silencioso = false } = {}) {
     // La dirección para entrar desde afuera se aprende en casa. Nunca se borra por un momento en que la PC no la tenía lista
     // (por ejemplo, recién prendida o recién actualizada): antes eso dejaba al celular sin camino al salir de casa.
     if (NATIVO) { const pc = pcElegida(); const pub = (estado.afuera && estado.afuera.publica) || ''; if (pc && pub && pc.publica !== pub) guardado.escribir('pc', { ...pc, publica: pub }); }
-    $('#estado-pc').textContent += modoAfuera ? ' · desde afuera' : '';
+    // Lo único que se muestra de la conexión: un ícono cuando el celular está en la misma Wi-Fi que la PC.
+    $('#ind-wifi').hidden = modoAfuera;
     if (NATIVO && Date.now() - ultimaSincro > 5 * 60000) { ultimaSincro = Date.now(); sincronizarAvisos(); }
     if (pastilla.dataset.fase === 'dormido') fase('reposo');
     if (cola.length) mandarCola();
@@ -258,7 +277,7 @@ async function refrescar({ silencioso = false } = {}) {
     for (const x of estado.encargos || []) pedirDescarga(x.url, x.modo, 'celular').then((r) => { if (!r.esperando) aviso(r.texto || 'Lo estoy bajando.', { tipo: 'bien' }); }).catch((e) => aviso(errorDe(e), { tipo: 'mal' }));
     // El cerebro del celular: las claves de IA de la PC, una vez por hora.
     if (Date.now() - guardado.leer('ia.cuando', 0) > 3600000) actualizarIA();
-    if (estado.despertar && estado.despertar.mac && !modoAfuera) guardado.escribir('despertar', estado.despertar);
+    if (estado.despertar && estado.despertar.mac) { const ant = guardado.leer('despertar', null) || {}; guardado.escribir('despertar', modoAfuera ? { ...estado.despertar, broadcast: ant.broadcast || estado.despertar.broadcast } : estado.despertar); }
     pintarVigilar();
     escucharNovedades();
     if (NATIVO) contarPresencia();
@@ -266,7 +285,7 @@ async function refrescar({ silencioso = false } = {}) {
     if (e instanceof SinPC) {
       conectado = false;
       $('#estado-pc').textContent = 'Tu PC no responde';
-      $('#arriba').classList.add('sin-pc');
+      $('#arriba').classList.add('sin-pc'); $('#ind-wifi').hidden = true;
       fase('dormido');
       const puedePrender = NATIVO && guardado.leer('despertar', null);
       if (!silencioso && hojaActual !== 'pc') aviso(textoSinPC(), { tipo: 'mal', ms: 0, accion: puedePrender ? { texto: 'Prender', hacer: () => prenderPC() } : { texto: 'Reintentar', hacer: () => refrescar() } });
@@ -279,7 +298,7 @@ async function refrescar({ silencioso = false } = {}) {
 function textoSinPC() {
   const pc = pcElegida();
   if (!NATIVO || !pc) return SIN_PC;
-  if (!pc.publica) return 'Tu PC no responde. Desde afuera, abrí la app una vez en casa.';
+  if (!pc.publica) return SIN_PC;
   return 'Tu PC no responde.';
 }
 function pintarEstado() {
@@ -1409,7 +1428,7 @@ const TIPOS_W = {
   'clip-guardar': { nombre: 'Guardar clip', detalle: 'Los últimos segundos de la pantalla', grupo: 'PC', icono: 'clip', tams: [1, 2], altos: [1, 2], unico: true },
   captura: { nombre: 'Captura de pantalla', detalle: 'Una foto de la pantalla de la PC', grupo: 'PC', icono: 'camara', tams: [1, 2], altos: [1, 2], unico: true },
   pc: { nombre: 'Uso de la PC', detalle: 'Procesador, memoria y placa de video', grupo: 'PC', icono: 'pc', tams: [1, 2], altos: [1, 2], unico: true },
-  prender: { nombre: 'Prender la PC', detalle: 'Prenderla por la Wi-Fi de casa, o ver que está prendida', grupo: 'PC', icono: 'apagar', tams: [1, 2], altos: [1, 2], unico: true },
+  prender: { nombre: 'Prender la PC', detalle: 'Prenderla, o ver que está prendida', grupo: 'PC', icono: 'apagar', tams: [1, 2], altos: [1, 2], unico: true },
   escritorio: { nombre: 'Escritorio de la PC', detalle: 'Ver la pantalla y manejarla tocando', grupo: 'PC', icono: 'tele', tams: [1, 2], altos: [1, 2], unico: true },
   mouse: { nombre: 'Mouse de la PC', detalle: 'Un touchpad en Inicio (grande) o un atajo al control', grupo: 'PC', icono: 'mouse', tams: [1, 2], altos: [1, 2], unico: true },
   carpeta: { nombre: 'Archivos de la PC', detalle: 'Las carpetas de la PC; para una carpeta fija, ⋮ → "Agregar a Inicio" adentro de ella', grupo: 'PC', icono: 'carpeta', tams: [1, 2], altos: [1, 2] },
@@ -3113,7 +3132,7 @@ function mandarPorWhatsAppDesdePC(archivos) {
 }
 async function bajarVarios(archivos, como) {
   const total = archivos.reduce((t, x) => t + x.bytes, 0);
-  if (modoAfuera && total > 100e6 && !confirm(`Son ${tam(total)} y estás fuera de casa: va a gastar datos. ¿Sigo?`)) return;
+  if (conDatos && total > 100e6 && !confirm(`Son ${tam(total)} y estás con datos móviles. ¿Sigo?`)) return;
   const blobs = [];
   for (const [i, x] of archivos.entries()) {
     aviso(`Trayendo ${i + 1} de ${archivos.length}…`, { ms: 0 });
@@ -3160,7 +3179,7 @@ function abrirDePC(x) {
   const ruta = `/api/pc-archivos/bajar?c=${encodeURIComponent(pcc.c)}&r=${encodeURIComponent(unir(pcc.r, x.nombre))}`;
   const c = pcc.c; const rel = unir(pcc.r, x.nombre);
   const tipo = TIPO_EXT(x.nombre);
-  const avisarDatos = () => modoAfuera && x.bytes > 100e6 && !confirm(`Pesa ${tam(x.bytes)} y estás fuera de casa: va a gastar datos. ¿Sigo?`);
+  const avisarDatos = () => conDatos && x.bytes > 100e6 && !confirm(`Pesa ${tam(x.bytes)} y estás con datos móviles. ¿Sigo?`);
   // Vista previa: la miniatura que ya hay (o el ícono); la foto entera si es chica.
   const clave = `${c}|${rel}|${x.fecha}|${x.bytes}`;
   const caja = h('div', { class: 'ha-vista', html: svg(x.dir ? 'carpeta' : ICONO_EXT(x.nombre), 48) });
@@ -3216,7 +3235,7 @@ $('#pcc-archivo').addEventListener('change', async (e) => {
   const archivos = [...e.target.files]; e.target.value = '';
   if (!archivos.length) return;
   const total = archivos.reduce((s, a) => s + a.size, 0);
-  if (modoAfuera && total > 100e6 && !confirm(`Son ${tam(total)} y estás fuera de casa: va a gastar datos. ¿Los subo igual?`)) return;
+  if (conDatos && total > 100e6 && !confirm(`Son ${tam(total)} y estás con datos móviles. ¿Los subo igual?`)) return;
   const b = $('#pcc-subir'); b.disabled = true;
   let hechos = 0;
   try {
@@ -3464,14 +3483,14 @@ async function prenderPC(boton) {
   if (boton) boton.disabled = true;
   try {
     if (!enWifi) {
-      if (!afuera) { configurarPrenderAfuera(true); return; }
+      if (!afuera) { configurarPrender(true); return; }
       await prenderDesdeAfuera(afuera, d);
     } else {
-      if (!d || !d.mac) { aviso('Todavía no sé prender esta PC: abrí la app una vez en casa con la PC prendida.', { tipo: 'mal', ms: 6000 }); return; }
+      if (!d || !d.mac) { aviso('Todavía no sé prender esta PC: abrí la app una vez con la PC prendida.', { tipo: 'mal', ms: 6000 }); return; }
       await nativo.despertar({ mac: d.mac, broadcast: d.broadcast || '255.255.255.255' });
       // Por si esta Wi-Fi no es la de casa: si hay un camino de afuera que no abre otra app, también se usa.
       if (afuera && afuera.tipo !== 'app') await prenderDesdeAfuera(afuera, d).catch(() => {});
-      aviso('Le mandé la señal. En un ratito prende.', { tipo: 'bien', ms: 6000, accion: afuera ? null : { texto: '¿Y desde afuera?', hacer: () => configurarPrenderAfuera() } });
+      aviso('Le mandé la señal. En un ratito prende.', { tipo: 'bien', ms: 6000 });
     }
     setTimeout(() => refrescar({ silencioso: true }), 25000);
   } catch (e) { aviso(`No pude prenderla: ${e.message}`, { tipo: 'mal' }); }
@@ -3485,13 +3504,13 @@ async function prenderDesdeAfuera(afuera, d) {
     await fetch(afuera.url, { method: 'POST', mode: 'no-cors' }); // la respuesta no se puede leer, pero el pedido sale
     aviso('Listo: llamé a tu dirección para prender la PC.', { tipo: 'bien', ms: 6000 });
   } else if (afuera.tipo === 'directo') {
-    if (!d || !d.mac) throw new Error('Todavía no sé la MAC de la PC: abrí la app una vez en casa con la PC prendida.');
+    if (!d || !d.mac) throw new Error('Todavía no sé prender esta PC: abrí la app una vez con la PC prendida.');
     await nativo.despertar({ mac: d.mac, broadcast: afuera.host, puerto: Number(afuera.puerto) || 9 });
-    aviso('Le mandé la señal a tu casa. Si el router la reenvía, en un ratito prende.', { tipo: 'bien', ms: 7000 });
+    aviso('Le mandé la señal. Si el router la reenvía, en un ratito prende.', { tipo: 'bien', ms: 7000 });
   }
 }
 // Cómo prender la PC desde afuera: tres caminos, con los pasos.
-async function configurarPrenderAfuera(porQueNoAnda = false) {
+async function configurarPrender(porQueNoAnda = false) {
   const actual = guardado.leer('prender.afuera', null) || { tipo: 'app' };
   const apps = await cargarAppsCelu();
   let tipo = actual.tipo;
@@ -3507,7 +3526,7 @@ async function configurarPrenderAfuera(porQueNoAnda = false) {
         h('li', {}, 'Con la PC apagada, apagá y prendé el enchufe desde su app: la PC arranca.')),
       h('label', {}, 'App del enchufe'), appC),
     link: h('div', { class: 'campo-clave' },
-      h('p', { class: 'tenue' }, 'Si tenés algo en casa que puede prender la PC y se maneja con un link (Home Assistant, IFTTT, la función "Wake on LAN" de algunos routers), pegalo acá. Jarvis lo llama al tocar Prender.'),
+      h('p', { class: 'tenue' }, 'Si tenés algo que puede prender la PC y se maneja con un link (Home Assistant, IFTTT, la función "Wake on LAN" de algunos routers), pegalo acá. Jarvis lo llama al tocar Prender.'),
       urlC),
     directo: h('div', { class: 'campo-clave' },
       h('ol', { class: 'pasos' },
@@ -3521,8 +3540,8 @@ async function configurarPrenderAfuera(porQueNoAnda = false) {
   const pintar = () => { opciones.querySelectorAll('button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.v === tipo))); zona.replaceChildren(paneles[tipo]); };
   opciones.append(...[['app', 'Enchufe'], ['link', 'Un link'], ['directo', 'Router']].map(([v, t]) => h('button', { type: 'button', role: 'radio', 'data-v': v, onclick: () => { tipo = v; pintar(); } }, t)));
   pintar();
-  editor('Prender la PC desde afuera', [
-    h('p', { class: 'tenue' }, porQueNoAnda ? 'Estás fuera de la Wi-Fi de casa: la señal para prender la PC no llega por internet. Elegí cómo prenderla desde afuera (se configura una vez).' : 'En la Wi-Fi de casa, Jarvis prende la PC solo. Desde afuera hace falta uno de estos caminos.'),
+  editor('Cómo prender la PC', [
+    h('p', { class: 'tenue' }, porQueNoAnda ? 'Con datos móviles, la señal para prender la PC no llega sola. Elegí cómo prenderla (se configura una vez).' : 'En la misma Wi-Fi que la PC, Jarvis la prende solo. Para prenderla también con datos móviles, elegí una de estas formas.'),
     opciones, zona,
   ], [
     { texto: 'Guardar', clase: 'principal', hacer: async () => {
@@ -3530,7 +3549,7 @@ async function configurarPrenderAfuera(porQueNoAnda = false) {
       if (tipo === 'app') { const q = appC.value.trim().toLowerCase(); const a = apps.find((z) => z.nombre.toLowerCase() === q) || apps.find((z) => z.nombre.toLowerCase().includes(q)); if (!q || !a) throw new Error('Elegí la app del enchufe de la lista.'); x = { tipo, app: a.nombre, paquete: a.paquete }; }
       else if (tipo === 'link') { const v = urlC.value.trim(); if (!/^https?:\/\/\S+$/.test(v)) throw new Error('Pegá un link que empiece con https://'); x = { tipo, url: v }; }
       else { const hh = hostC.value.trim(); if (!/^[a-z0-9.-]+$/i.test(hh)) throw new Error('Escribí la dirección pública o el nombre de DDNS.'); x = { tipo, host: hh, puerto: Math.min(65535, Math.max(1, Number(puertoC.value) || 9)) }; }
-      guardado.escribir('prender.afuera', x); aviso('Listo: la próxima vez la prendo así desde afuera.', { tipo: 'bien' }); if (hojaActual === 'ajustes') pintarAjustes();
+      guardado.escribir('prender.afuera', x); aviso('Listo.', { tipo: 'bien' }); if (hojaActual === 'ajustes') pintarAjustes();
     } },
     ...(guardado.leer('prender.afuera', null) ? [{ texto: 'Quitar', clase: 'peligro', hacer: () => { guardado.escribir('prender.afuera', null); if (hojaActual === 'ajustes') pintarAjustes(); } }] : []),
     { texto: 'Cerrar', clase: 'texto', hacer: () => true },
@@ -3728,6 +3747,7 @@ async function climaInicio() {
   } catch (e) { return { error: e.message }; }
 }
 function pintarEstadoSolo() {
+  $('#ind-wifi').hidden = true;
   $('#arriba').classList.remove('sin-pc');
   $('#pc').textContent = 'Jarvis';
   $('#estado-pc').textContent = 'En este celular';
@@ -3816,10 +3836,7 @@ function pintarAjustes() {
       fila('Tu nombre', null, (() => { const c = entrada(guardado.leer('nombre', ''), { placeholder: 'Cómo te llamo', maxlength: '40', 'aria-label': 'Tu nombre' }); c.addEventListener('change', () => guardado.escribir('nombre', c.value.trim())); return c; })())) : null,
     seccionClaves(seccion, fila),
     soloCelu() ? null : seccion('Tu PC',
-      fila(e.pc || (pc && pc.nombre) || 'Jarvis', conectado ? (modoAfuera ? 'Conectado desde afuera' : 'Conectado en casa') : 'No responde'),
-      NATIVO && pc ? fila('En casa', pc.base.replace(/^https?:\/\//, '')) : null,
-      NATIVO && pc ? fila('Desde afuera', pc.publica ? pc.publica.replace(/^https?:\/\//, '') : 'Todavía no la sé',
-        h('div', { class: 'fila' }, pc.publica ? h('button', { type: 'button', class: 'chico', onclick: async (ev) => { const b = ev.currentTarget; b.disabled = true; const ok = await responde(pc.publica, 10000); b.disabled = false; aviso(ok ? 'La PC contesta desde afuera.' : 'La PC no contesta desde afuera.', { tipo: ok ? 'bien' : 'mal' }); } }, 'Probar') : null, botonInfo('afuera'))) : null,
+      fila(e.pc || (pc && pc.nombre) || 'Jarvis', conectado ? (modoAfuera ? 'Conectada' : 'Conectada · misma Wi-Fi') : 'No responde'),
       cola.length ? fila(`${cola.length} ${cola.length === 1 ? 'pedido esperando' : 'pedidos esperando'}`, cola.map((x) => x.titulo).join(' · ').slice(0, 140),
         h('div', { class: 'fila' }, h('button', { type: 'button', class: 'chico', onclick: () => mandarCola() }, 'Mandar'), h('button', { type: 'button', class: 'chico texto peligro', onclick: () => { cola = []; guardado.escribir('cola', cola); pintarAjustes(); } }, 'Descartar'))) : null),
     NATIVO ? seccion('Avisos',
@@ -3837,6 +3854,13 @@ function pintarAjustes() {
         } catch (er) { c.checked = false; aviso(er.message, { tipo: 'mal' }); }
       }),
       !soloCelu() && guardado.leer('notisPC', false) ? fila('Apps que no se mandan', nombresExcluidos(), h('button', { type: 'button', class: 'chico', onclick: () => elegirExcluidas() }, 'Elegir')) : null) : null,
+    (guardado.leer('cierres', []) || []).length ? seccion('Diagnóstico', (() => {
+      const x = guardado.leer('cierres', [])[0];
+      const que = { anr: 'Dejó de responder', error: 'Falló', error_nativo: 'Falló', memoria: 'Android la cerró por falta de memoria', pantalla: x.texto }[x.motivo] || 'Se cerró';
+      const detalle = `${que} · ${new Date(Number(x.cuando)).toLocaleString('es-AR')}\n${x.texto || ''}\n${x.traza || ''}`.trim();
+      return fila('Último cierre inesperado', `${que}, ${new Date(Number(x.cuando)).toLocaleString('es-AR', { weekday: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`,
+        h('button', { type: 'button', class: 'chico', onclick: async () => { try { await navigator.clipboard.writeText(detalle); aviso('Copiado: pegáselo a quien te ayude.', { tipo: 'bien' }); } catch { aviso(detalle, { ms: 15000 }); } } }, 'Copiar detalle'));
+    })()) : null,
     seccion('Jarvis en el celular',
       soloCelu() ? null : fila('Claves que comparte la PC', (guardado.leer('ia.proveedores', []) || []).length ? `${guardado.leer('ia.proveedores', []).map((p) => p.nombre).join(' y ')}` : 'Ninguna (en la PC: Ajustes → Celular)',
         h('div', { class: 'fila' }, h('button', { type: 'button', class: 'chico', onclick: async (ev) => { ev.currentTarget.disabled = true; await actualizarIA(); pintarAjustes(); } }, 'Actualizar'), botonInfo('cerebro'))),
@@ -3861,7 +3885,7 @@ function pintarAjustes() {
     seccion('La app',
       NATIVO ? fila(`Versión ${versionApp || '…'}`, ultimaConocida && versionApp && compararVersiones(ultimaConocida, versionApp) > 0 ? `Hay una nueva: ${ultimaConocida}` : '', h('button', { type: 'button', class: 'chico', onclick: () => buscarActualizacion({ avisarSiNoHay: true }) }, 'Buscar')) : null,
       soloCelu() ? null : fila('Este celular', (e.yo && e.yo.nombre) || '', h('button', { type: 'button', class: 'chico peligro', onclick: () => desvincular() }, 'Desvincular')),
-      NATIVO && !soloCelu() ? fila('Prender la PC desde afuera', (() => { const x = guardado.leer('prender.afuera', null); return !x ? 'Sin configurar: fuera de casa no la puede prender' : x.tipo === 'app' ? `Con el enchufe (${x.app})` : x.tipo === 'link' ? 'Con un link' : `Por el router (${x.host})`; })(), h('button', { type: 'button', class: 'chico', onclick: () => configurarPrenderAfuera() }, 'Configurar')) : null,
+      NATIVO && !soloCelu() ? fila('Prender la PC', (() => { const x = guardado.leer('prender.afuera', null); return !x ? 'Por Wi-Fi' : x.tipo === 'app' ? `Por Wi-Fi o con el enchufe (${x.app})` : x.tipo === 'link' ? 'Por Wi-Fi o con un link' : `Por Wi-Fi o por el router (${x.host})`; })(), h('button', { type: 'button', class: 'chico', onclick: () => configurarPrender() }, 'Configurar')) : null,
       fila('Privacidad', '', botonInfo('privacidad')))].filter(Boolean));
 }
 
@@ -3910,13 +3934,11 @@ function pintarPC() {
       h('div', { class: 'pc-apagada' },
         h('span', { class: 'pa-ic', html: svg('apagar', 34) }),
         h('b', {}, estado ? 'Tu PC no responde' : 'Buscando tu PC…'),
-        h('span', { class: 'tenue' }, modoAfuera ? 'Desde afuera' : pc && pc.publica ? 'Ni en casa ni desde afuera' : ''),
         puedePrender ? h('button', { type: 'button', class: 'principal grande', onclick: (ev) => prenderPC(ev.currentTarget) }, 'Prender la PC') : null,
         h('button', { type: 'button', class: puedePrender ? 'texto' : 'principal grande', onclick: () => refrescar() }, 'Reintentar')),
       cola.length ? tarjeta(tituloTarj(`${cola.length} ${cola.length === 1 ? 'pedido esperando' : 'pedidos esperando'}`),
         h('ul', { class: 'lista compacta' }, cola.map((x) => h('li', {}, h('span', { class: 'datos' }, h('b', {}, x.titulo))))),
-        h('p', { class: 'tenue' }, 'Salen solos cuando vuelva.')) : null,
-      NATIVO && pc ? tarjeta(h('div', { class: 'ajuste-fila' }, h('span', { class: 'datos' }, h('b', {}, 'Desde afuera'), h('span', {}, pc.publica ? pc.publica.replace(/^https?:\/\//, '') : 'Todavía no la sé')), botonInfo('afuera'))) : null].filter(Boolean));
+        h('p', { class: 'tenue' }, 'Salen solos cuando vuelva.')) : null].filter(Boolean));
     return;
   }
   const c = e.clips || {};
@@ -3986,7 +4008,6 @@ const INFOS = {
   touchpad: ['Gestos', ['Deslizá un dedo para mover el mouse.', 'Tocá para hacer clic; con dos dedos, clic derecho.', 'Deslizá con dos dedos para desplazar.', 'Mantené apretado para arrastrar.']],
   escritorio: ['Gestos', ['Touchpad: deslizá para mover el cursor y tocá para hacer clic.', 'Tocar: el clic va donde tocás; deslizá para arrastrar.', 'Pellizcá para hacer zoom; el zoom sigue al cursor.', 'Dos dedos: desplazar. Tocar con dos dedos: clic derecho.']],
   rutinas: ['Rutinas', ['Una rutina es una lista de pasos que hace la PC: abrir programas, mandar mensajes, cambiar el audio…', 'Tocá "Hacer" para hacerla ahora, o la rutina para cambiarla.', 'Pueden hacerse solas: a una hora, al abrir un juego o al llegar a casa.']],
-  afuera: ['Desde afuera', ['Fuera de casa, el celular llega a la PC por su dirección pública.', 'La aprende solo: abrí la app una vez en casa, con "Desde afuera" prendido en la PC (Ajustes → Celular).']],
   cerebro: ['Jarvis sin la PC', ['Si la PC está apagada o no contesta, el celular entiende el pedido solo, con tus claves gratuitas de IA (las comparte la PC si en Ajustes → Celular está permitido).', 'Sin la PC puede: abrir apps y links, dejar armado un WhatsApp, llamar, alarmas, temporizadores, recordatorios, clima, música, descargas al celular y tus rutinas del celular.', 'Lo que solo hace la PC (programas, juegos, teles, luces, clips) queda en la fila y sale cuando vuelve.']],
   extra: ['Extra de descargas', ['Para bajar videos y audios en el propio celular, sin la PC, hace falta yt-dlp y ffmpeg. Van en un extra aparte (~35 MB) para que Jarvis pese poco.', 'Se instala una sola vez como una app chiquita sin ícono ("Jarvis Descargas"). Al actualizar Jarvis no se vuelve a bajar.', 'Sin el extra, lo que pedís "al celular" lo baja la PC y el celular se lo trae.']],
   bajarcelu: ['Descargas en el celular', ['"Video al celular" y "Solo audio" los baja el propio celular, con o sin la PC, y quedan en Este celular.', '"En la PC" lo baja la PC (si no contesta, queda en la fila).', 'Apagado: la PC baja todo y el celular se lo trae, como antes.']],
@@ -3994,7 +4015,7 @@ const INFOS = {
   instante: ['Avisos al instante', ['Movimiento en la cámara, rutinas que se hicieron solas y otros avisos de la PC, en el momento, aunque la app esté cerrada.', 'También hace falta para encontrar el celular: decile a Jarvis en la PC "¿dónde está mi celular?" y suena como alarma, aunque esté en silencio.', 'Android pide una notificación fija chiquita para seguir conectado. Gasta un poco más de batería.']],
   huella: ['Huella', ['Usa la huella, la cara o el bloqueo de pantalla del celular.', 'Se pide al abrir y si la app estuvo más de 2 minutos cerrada.']],
   vigilar: ['Alarma de movimiento', ['Con la alarma prendida, la PC mira la webcam aunque no estés mirando vos.', 'Si algo se mueve, te avisa al celular y graba hasta que se calme.', 'La grabación queda en Archivos → Jarvis.']],
-  privacidad: ['Privacidad', ['Jarvis habla solo con tu PC: nada pasa por servidores de terceros.', 'Desde afuera usa tu propia dirección de Tailscale.']],
+  privacidad: ['Privacidad', ['Jarvis habla solo con tu PC: nada pasa por servidores de terceros.', 'Cuando no está en la misma Wi-Fi, usa tu propia dirección de Tailscale.']],
 };
 const hojaInfo = $('#hoja-info');
 function abrirInfo(clave) {

@@ -28,6 +28,22 @@ public class JarvisWebViewClient extends BridgeWebViewClient {
         super(bridge);
         prefs = bridge.getContext().getSharedPreferences(Avisos.PREFS, 0);
     }
+    // Si el motor de la página (WebView) se cae o Android lo cierra por memoria, la app no se cierra entera:
+    // queda anotado (Ajustes → Diagnóstico) y la pantalla se vuelve a cargar.
+    @Override
+    public boolean onRenderProcessGone(android.webkit.WebView view, android.webkit.RenderProcessGoneDetail detalle) {
+        boolean choque = android.os.Build.VERSION.SDK_INT >= 26 && detalle != null && detalle.didCrash();
+        Avisos.prefs(view.getContext()).edit()
+            .putString("ultimoCierre", (choque ? "La pantalla de Jarvis se cayó" : "Android cerró la pantalla de Jarvis por falta de memoria") + "|" + System.currentTimeMillis())
+            .apply();
+        android.content.Context c = view.getContext();
+        if (c instanceof android.app.Activity) {
+            final android.app.Activity a = (android.app.Activity) c;
+            a.runOnUiThread(a::recreate);
+        }
+        return true;
+    }
+
 
     @Override
     public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {

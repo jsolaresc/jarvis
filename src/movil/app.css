@@ -767,3 +767,6 @@ ul.pasos { margin: 0; padding-left: 20px; display: grid; gap: 4px; color: var(--
 .lista-rec li { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--linea); }
 .lista-rec .datos { flex: 1; min-width: 0; display: grid; gap: 2px; }
 .w-falta { background: none; border: 0; color: var(--tenue); text-align: left; padding: 0; font: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.linea-estado { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.linea-estado #estado-pc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#ind-wifi { flex: none; color: var(--ojo); }
