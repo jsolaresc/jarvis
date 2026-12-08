@@ -2,6 +2,21 @@
 
 Cada Release de GitHub toma de acá la sección de su versión. Al subir de versión, sumar la sección nueva arriba de todo.
 
+## 1.1.23
+
+**App del celular**
+- **Prender la PC con un solo botón, estés donde estés**: en la misma Wi-Fi la prende sola; si no, usa lo que elijas en Ajustes → Prender la PC (un enchufe inteligente, un link o el router), con los pasos para configurarlo.
+- Ya no habla de "en casa" ni "desde afuera": solo un ícono cuando el celular está en la misma Wi-Fi que la PC. Antes de pasar archivos grandes avisa si estás con datos móviles.
+- **Si la app se cierra sola**, queda el motivo en Ajustes → Diagnóstico y en el Historial de la PC. La pantalla se recupera sola si se cae, y el servicio de avisos ya no se rearranca en segundo plano (podía dejar la app sin responder).
+- **Claves de IA con los pasos** para conseguirlas (Groq y Gemini), igual que en la PC.
+- **Ajustes ordenado**: los campos ya no se pisan con su título y cada opción tiene su "i" en la misma línea.
+- **Sin PC, la app muestra solo lo que anda en el celular**: en Más aparecen Recordatorios (propios del celular), Editar un video y Vincular tu PC.
+- **Bajar en el celular, integrado**: si falta el componente de descargas, se instala con su barra de avance y, al volver, sigue sola con lo que estabas bajando.
+- El clima usa la ciudad del celular si la PC no tiene una.
+
+**PC**
+- En Ajustes → Actualizar, los botones de "lista para instalar" se veían como texto.
+
 ## 1.1.22
 
 **Jarvis en el celular, para quien no tiene la PC**
