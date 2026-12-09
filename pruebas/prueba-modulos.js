@@ -3304,6 +3304,20 @@ prueba('estado de la PC: cada medida se lee en % o en GB, y un widget viejo mues
   assert.strictEqual(MEDIDAS.temp.corto, 'Temp. GPU'); assert.strictEqual(MEDIDAS.gpu.corto, 'GPU');
 });
 
+prueba('screenshots: entiende de qué pantalla o ventana y a quién, sin confundirlo con la webcam', () => {
+  const c = require('../src/main/comandos');
+  const p = (t) => (c.resolver(t) || { pasos: [] }).pasos[0];
+  assert.deepStrictEqual(p('Envíale un screenshot de Chrome a Ana.'), { tipo: 'clip', accion: 'captura-enviar', contacto: 'Ana', ventana: 'Chrome' });
+  assert.deepStrictEqual(p('Envíale un screenshot de la pantalla principal a Ana.'), { tipo: 'clip', accion: 'captura-enviar', contacto: 'Ana', monitor: 1 });
+  assert.deepStrictEqual(p('mandale a Ana un screenshot del segundo monitor'), { tipo: 'clip', accion: 'captura-enviar', contacto: 'Ana', monitor: 2 });
+  assert.deepStrictEqual(p('captura de pantalla del primer monitor'), { tipo: 'clip', accion: 'captura', monitor: 1 });
+  assert.deepStrictEqual(p('mandale un screenshot a Tomi'), { tipo: 'clip', accion: 'captura-enviar', contacto: 'Tomi' });
+  assert.deepStrictEqual(p('guardá los últimos 30 segundos'), { tipo: 'clip', accion: 'guardar', segundos: 30 }, '"segundos" sigue siendo un clip');
+  config.guardarConfig({ ...config.leerConfig(), contactos: [{ nombre: 'Ana', numero: '1123456789' }] });
+  const tools = require('../src/main/cerebro').herramientas().map((x) => x.function.name);
+  assert.ok(tools.includes('enviar_captura_whatsapp'), 'el modelo tiene una herramienta propia para screenshots');
+});
+
 prueba('ruido en inglés y letras sueltas no son pedidos; solo se despide si lo despedís', () => {
   const c = require('../src/main/comandos');
   for (const t of ["Yeah, that's that.", 'Yeah, that was that.', 'Okay.', 'A', 'A C that']) assert.ok(c.esRuido(c.limpiar(t)), t);

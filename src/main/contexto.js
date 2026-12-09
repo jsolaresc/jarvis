@@ -118,11 +118,35 @@ function describir(v) {
 
 // Una captura de la pantalla donde está el mouse, reducida (ancho máximo) y en JPEG: alcanza para leer la mayoría de los textos
 // y pesa poco para mandarla a un modelo. Devuelve { jpeg: Buffer, ancho, alto }.
-async function capturarPantalla({ ancho = 1280, calidad = 72, nativa = false } = {}) {
+// Pantallas en el orden en que se nombran: la principal es la 1; las demás, de izquierda a derecha.
+function pantallasOrdenadas(screen) {
+  const principal = screen.getPrimaryDisplay();
+  return [principal, ...screen.getAllDisplays().filter((d) => d.id !== principal.id).sort((a, b) => a.bounds.x - b.bounds.x || a.bounds.y - b.bounds.y)];
+}
+// Una ventana por su nombre ("Chrome", "Discord", "Valorant"): se busca en el título y en el programa.
+async function capturarVentana(nombre, { nativa, calidad }) {
+  const { desktopCapturer, screen } = require('electron');
+  const q = String(nombre).toLowerCase().replace(/\s+/g, ' ').trim();
+  const grande = pantallasOrdenadas(screen).reduce((m, d) => Math.max(m, d.size.width * (d.scaleFactor || 1)), 1280);
+  const fuentes = await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: Math.round(grande), height: Math.round(grande) }, fetchWindowIcons: false });
+  const sinAcento = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const f = fuentes.find((x) => sinAcento(x.name).endsWith(` - ${sinAcento(q)}`) || sinAcento(x.name).endsWith(`- google ${sinAcento(q)}`))
+    || fuentes.find((x) => sinAcento(x.name).includes(sinAcento(q)));
+  if (!f) throw new Error(`No encontré una ventana de "${nombre}" abierta.`);
+  if (f.thumbnail.isEmpty()) throw new Error(`La ventana de "${nombre}" está minimizada: abrila y probá de nuevo.`);
+  const t = f.thumbnail.getSize();
+  if (nativa) return { png: f.thumbnail.toPNG(), ancho: t.width, alto: t.height, de: f.name };
+  return { jpeg: f.thumbnail.toJPEG(Math.max(40, Math.min(95, calidad))), ancho: t.width, alto: t.height, de: f.name };
+}
+// monitor: 1 = la principal, 2 = la siguiente… (sin monitor: la del mouse). ventana: el nombre de una ventana.
+async function capturarPantalla({ ancho = 1280, calidad = 72, nativa = false, monitor = null, ventana = '' } = {}) {
   const falsa = process.env.JARVIS_CAPTURA_FALSA;
   if (falsa) { const fs = require('fs'); const b = fs.readFileSync(falsa); return nativa ? { png: b, ancho: 0, alto: 0 } : { jpeg: b, ancho: 0, alto: 0 }; }
+  if (ventana) return capturarVentana(ventana, { nativa, calidad });
   const { desktopCapturer, screen } = require('electron');
-  const pantalla = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  const todas = pantallasOrdenadas(screen);
+  if (monitor && Number(monitor) > todas.length) throw new Error(todas.length === 1 ? 'Tenés una sola pantalla.' : `Tenés ${todas.length} pantallas.`);
+  const pantalla = monitor ? todas[Number(monitor) - 1] : screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
   // nativa: el tamaño real de la pantalla (para guardar una captura como la sacaría Windows), en PNG.
   const w = nativa ? Math.round(pantalla.size.width * (pantalla.scaleFactor || 1)) : Math.max(320, Math.min(2560, Number(ancho) || 1280));
   const proporcion = pantalla.size.height / pantalla.size.width;

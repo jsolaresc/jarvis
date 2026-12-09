@@ -273,6 +273,23 @@ function esDespedida(dicho) {
   const t = limpiar(dicho);
   return /\b(?:chau|chao|adios|hasta luego|hasta mañana|hasta manana|nos vemos|gracias|nada mas|eso es todo|eso era todo|eso seria todo|seria todo|todo por hoy|listo|bye|buenas noches|me voy|despues hablamos)\b/.test(t);
 }
+// Qué pantalla o ventana capturar, según lo que sigue a "screenshot": {} = la del mouse; false = no se entiende.
+const NUM_PANTALLA = { primer: 1, primera: 1, primero: 1, uno: 1, 1: 1, segunda: 2, segundo: 2, dos: 2, 2: 2, otro: 2, otra: 2, tercer: 3, tercera: 3, tres: 3, 3: 3 };
+function queCapturar(q, dicho = '') {
+  const x = String(q || '').trim().replace(/^(?:de|del|en)(?: la| el| mi)? /, '').trim();
+  if (!x || /^(?:pantalla|monitor|ahora|ya|completa|entera|todo)$/.test(x)) return {};
+  if (/^(?:pantalla|monitor) principal$|^principal$/.test(x)) return { monitor: 1 };
+  let m;
+  if ((m = /^(primer|primera|primero|segunda|segundo|tercer|tercera|otro|otra) (?:pantalla|monitor)$/.exec(x)) || (m = /^(?:pantalla|monitor) (1|2|3|uno|dos|tres)$/.exec(x))) return { monitor: NUM_PANTALLA[m[1]] };
+  if (/^(?:esta|la) (?:pantalla|monitor)$|^donde (?:esta|estoy)/.test(x)) return {};
+  // Una ventana: "Chrome", "la ventana de Discord", "el juego"? (solo nombres cortos)
+  const v = x.replace(/^(?:la )?ventana (?:de(?:l)? )?/, '').trim();
+  if (v && v.split(' ').length <= 3 && !/\b(?:lo que|que|esto|eso)\b/.test(v)) {
+    const original = new RegExp(v.split(' ').map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+'), 'i').exec(String(dicho).normalize('NFD').replace(/[̀-ͯ]/g, ''));
+    return { ventana: original ? original[0] : v };
+  }
+  return false;
+}
 function esRuido(t) {
   const palabras = String(t).split(' ').filter(Boolean);
   if (!palabras.length || palabras.length > 8) return false;
@@ -377,14 +394,17 @@ function reglaClips(t, dicho) {
   {
     const PANTALLA = '(?:(?:screenshot|screen ?shot|pantallazo|captura)(?: de(?: la)? pantalla)?|print(?: screen)?)';
     const ES_CAPTURA = new RegExp(`\\b${PANTALLA}\\b`);
-    const sinClip = !/\b(clip|clips|segundos?|minutos?|ultim\w* \d|video|grabacion)\b/.test(t);
+    const sinClip = !/\b(clip|clips|segundos?(?! (?:monitor|pantalla))|minutos?|ultim\w* \d|video|grabacion)\b/.test(t);
     if (sinClip && ES_CAPTURA.test(t)) {
       const ultima = /\bultim[ao]\b/.test(t);
       let c;
-      if ((c = new RegExp(`^(?:enviame|mandame|pasame) (?:un |una |el |la |otro |otra )?(?:ultim[ao] )?${PANTALLA}$`).exec(t))) return { pasos: [{ tipo: 'clip', accion: 'captura-enviar', contacto: 'yo', ...(ultima ? { ultimo: true } : {}) }] };
-      if ((c = new RegExp(`^${VERBO_MANDAR}(?: el| la| un| una| ese| esa| otro| otra)?(?: ultim[ao])? ${PANTALLA} (?:a|para) (?:el |la )?(.+)$`).exec(t))) return { pasos: [{ tipo: 'clip', accion: 'captura-enviar', contacto: comoSeDijo(dicho, c[1]), ...(ultima ? { ultimo: true } : {}) }] };
-      if ((c = new RegExp(`^${VERBO_MANDAR} (?:a |al )?(?:el |la )?(.+?) (?:el |la |un |una |otro |otra )?(?:ultim[ao] )?${PANTALLA}$`).exec(t))) return { pasos: [{ tipo: 'clip', accion: 'captura-enviar', contacto: comoSeDijo(dicho, c[1]), ...(ultima ? { ultimo: true } : {}) }] };
-      if (new RegExp(`^(?:(?:saca|sacame|sacar|hace|haceme|hacer|toma|tomame|tomar|captura|capturame|guarda|guardame|guardar|genera|generame) )?(?:(?:un|una|el|la|otro|otra) )?${PANTALLA}$`).test(t)) return { pasos: [{ tipo: 'clip', accion: 'captura' }] };
+      // De qué: "de la pantalla principal", "del segundo monitor", "de Chrome" (una ventana). Sin decirlo: la pantalla del mouse.
+      const DE = '(?: (.+?))?';
+      const conQue = (q) => { const x = queCapturar(q, dicho); return x === false ? {} : x; };
+      if ((c = new RegExp(`^(?:enviame|mandame|pasame) (?:un |una |el |la |otro |otra )?(?:ultim[ao] )?${PANTALLA}${DE}$`).exec(t)) && queCapturar(c[1], dicho) !== false) return { pasos: [{ tipo: 'clip', accion: 'captura-enviar', contacto: 'yo', ...conQue(c[1]), ...(ultima ? { ultimo: true } : {}) }] };
+      if ((c = new RegExp(`^${VERBO_MANDAR}(?: el| la| un| una| ese| esa| otro| otra)?(?: ultim[ao])? ${PANTALLA}${DE} (?:a|para) (?:el |la )?(.+)$`).exec(t))) return { pasos: [{ tipo: 'clip', accion: 'captura-enviar', contacto: comoSeDijo(dicho, c[2]), ...conQue(c[1]), ...(ultima ? { ultimo: true } : {}) }] };
+      if ((c = new RegExp(`^${VERBO_MANDAR} (?:a |al )?(?:el |la )?(.+?) (?:el |la |un |una |otro |otra )?(?:ultim[ao] )?${PANTALLA}${DE}$`).exec(t)) && queCapturar(c[2], dicho) !== false) return { pasos: [{ tipo: 'clip', accion: 'captura-enviar', contacto: comoSeDijo(dicho, c[1]), ...conQue(c[2]), ...(ultima ? { ultimo: true } : {}) }] };
+      if ((c = new RegExp(`^(?:(?:saca|sacame|sacar|hace|haceme|hacer|toma|tomame|tomar|captura|capturame|guarda|guardame|guardar|genera|generame) )?(?:(?:un|una|el|la|otro|otra) )?${PANTALLA}${DE}$`).exec(t)) && queCapturar(c[1], dicho) !== false) return { pasos: [{ tipo: 'clip', accion: 'captura', ...conQue(c[1]) }] };
     }
   }
   const cuanto = duracionClip(t);
@@ -708,4 +728,4 @@ function resolver(dicho, { programas = [] } = {}) {
 }
 
 module.exports = {
-  esDespedida, pedidoDePantalla, eventoDeJugada, esCancelacion, esRuido, resolver, rutinaParecida, parecidoDeFrases, limpiar, despertar, despertarEnMedio, corregirNombre, formaNueva, numeroDe, parecido, elMasParecido };
+  esDespedida, queCapturar, pedidoDePantalla, eventoDeJugada, esCancelacion, esRuido, resolver, rutinaParecida, parecidoDeFrases, limpiar, despertar, despertarEnMedio, corregirNombre, formaNueva, numeroDe, parecido, elMasParecido };

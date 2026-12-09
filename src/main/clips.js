@@ -415,7 +415,7 @@ async function guardar({ segundos, etiqueta, hasta } = {}) {
 // Se guardan en las mismas carpetas que los clips (la del juego que está al frente), como PNG con el tamaño real de la pantalla.
 // El notch no sale (está protegido de capturas), así que la imagen es lo que se ve sin Jarvis.
 let ultimaCaptura = null; // { archivo, juego }
-async function capturar() {
+async function capturar({ monitor = null, ventana = '' } = {}) {
   const contexto = require('./contexto');
   let juego = '';
   try {
@@ -423,16 +423,18 @@ async function capturar() {
     if (v && v.proceso && !IGNORAR.test(v.proceso)) juego = nombreDeJuego({ proceso: v.proceso, producto: v.producto, titulo: v.titulo }, cfg().nombres);
   } catch {}
   if (!juego) juego = elegirJuego(Date.now() - 20000, Date.now());
-  const { png } = await contexto.capturarPantalla({ nativa: true });
+  // Sin decir de qué: la pantalla principal (o la del mouse, si así lo elegiste en Ajustes → Clips).
+  if (!monitor && !ventana && cfg().capturaDe !== 'mouse') monitor = 1;
+  const { png } = await contexto.capturarPantalla({ nativa: true, monitor, ventana });
   const fecha = new Date();
   const destino = destinoDe(juego, fecha).replace(/\.mp4$/i, '.png');
   fs.writeFileSync(destino, png);
   ultimaCaptura = { archivo: destino, juego: juego || cfg().sinJuego };
   return ultimaCaptura;
 }
-async function capturarYAvisar() {
+async function capturarYAvisar(opciones = {}) {
   try {
-    const c = await capturar();
+    const c = await capturar(opciones);
     avisarUsuario(`Captura guardada${c.juego ? ` en ${c.juego}` : ''}`, 'ok');
     return c;
   } catch (e) { avisarUsuario(e.message, 'error'); throw e; }

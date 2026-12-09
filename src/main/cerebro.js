@@ -56,29 +56,29 @@ function herramientas() {
     funcion('abrir_programa', 'Abre un programa de la PC por su nombre.', { programa: cadena('Nombre del programa.') }, ['programa']),
     funcion('volumen_pc', 'Fija el volumen general de la PC.', { nivel: numero('De 0 a 100.') }, ['nivel']),
     funcion('cambiar_modo', 'Cambia el modo de Jarvis.', { modo: cadena('Id del modo.', acciones.idsDeModos()) }, ['modo']),
-    funcion('crear_recordatorio', 'Crea un recordatorio: "minutos" u "hora" (HH:MM, 24 hs), no ambos.',
-      { texto: cadena('Qué hay que recordar.'), minutos: numero('Dentro de cuántos minutos.'), hora: cadena('Hora del día, HH:MM.') }, ['texto']),
-    funcion('anotar', 'Guarda una nota; con hora o minutos también avisa. contexto=true si dice "este video"/"esto": guarda link y captura.',
+    funcion('crear_recordatorio', 'Recordatorio: minutos u hora, no ambos.',
+      { texto: cadena('Qué recordar.'), minutos: numero('En N minutos.'), hora: cadena('HH:MM.') }, ['texto']),
+    funcion('anotar', 'Nota; con hora o minutos avisa. contexto=true si dice "esto"/"este video".',
       { texto: cadena('La nota.'), minutos: numero('Aviso en N minutos.'), hora: cadena('Aviso a HH:MM.'), contexto: { type: 'boolean' } }, ['texto']),
     funcion('descargar', 'Descarga el video o el audio de lo que mira en el navegador.',
-      { modo: cadena('Qué hacer.', ['video', 'audio', 'cancelar']), calidad: cadena('Solo si la nombra.', ['720', '1080', 'mejor']), url: cadena('Solo si dictó un link.') }, ['modo']),
-    funcion('reproducir_musica', 'Pone MÚSICA (canciones, artistas, álbumes) en YouTube Music; series y películas son ver_contenido. "busqueda" vacía = su Supermix.',
-      { busqueda: cadena('Canción, álbum, artista o género.'), dispositivo: cadena('Solo si nombra otro aparato; si no, suena en la PC.') }),
+      { modo: cadena('', ['video', 'audio', 'cancelar']), calidad: cadena('Si la nombra.', ['720', '1080', 'mejor']), url: cadena('Si dictó un link.') }, ['modo']),
+    funcion('reproducir_musica', 'MÚSICA en YouTube Music (series/películas: ver_contenido). Sin busqueda = Supermix.',
+      { busqueda: cadena('Canción, artista o género.'), dispositivo: cadena('Solo si nombra otro aparato.') }),
     funcion('buscar_en_internet', 'Busca en internet datos actuales o dudosos (noticias, resultados, precios).',
       { consulta: cadena('Qué buscar, en una frase, con sus palabras clave.') }, ['consulta']),
-    funcion('ver_contenido', 'Abre una serie, película o video para verlo, en la PC o en la tele (solo YouTube).',
+    funcion('ver_contenido', 'Abre una serie, película o video, en la PC o la tele.',
       { titulo: cadena('Qué ver.'), servicio: cadena('Solo si lo nombró.'), dispositivo: cadena('Solo si nombró un aparato.') }, ['titulo']),
     funcion('ver_partido', 'Averigua por qué canal pasan el partido de un equipo y abre Flow ("poné a Racing").',
       { equipo: cadena('Nombre del equipo.') }, ['equipo']),
-    funcion('novedades', 'WhatsApp y mails pendientes: contarlos, leerlos o borrarlos.',
-      { accion: cadena('Qué hacer.', ['contar', 'leer', 'limpiar']), origen: cadena('Solo unos u otros.', ['whatsapp', 'mail']) }, ['accion']),
+    funcion('novedades', 'WhatsApp y mails pendientes.',
+      { accion: cadena('', ['contar', 'leer', 'limpiar']), origen: cadena('Solo unos u otros.', ['whatsapp', 'mail']) }, ['accion']),
     funcion('clima', 'Clima actual y pronóstico de una ciudad.',
-      { lugar: cadena('Ciudad. Omitir para la ciudad del usuario.'), cuando: cadena('Para cuándo.', ['ahora', 'manana', 'pasado']) }),
+      { lugar: cadena('Omitir = la del usuario.'), cuando: cadena('', ['ahora', 'manana', 'pasado']) }),
     funcion('agenda', 'Eventos del calendario: hoy, mañana o lo próximo.', { cuando: cadena('Para cuándo.', ['hoy', 'manana', 'proximo']) }),
-    funcion('crear_evento', 'Crea un evento en Google Calendar. Calculá la fecha con "Ahora".',
-      { titulo: cadena('Nombre.'), inicio: cadena('AAAA-MM-DDTHH:MM, hora local.'), duracion_min: numero('Minutos; omitir = 60.'), todo_el_dia: { type: 'boolean', description: 'Sin hora.' }, lugar: cadena('Lugar.') }, ['titulo', 'inicio']),
-    funcion('clips', 'Clips del juego: guardar los últimos segundos, enviarlos por WhatsApp, grabar la pantalla.',
-      { accion: cadena('Qué hacer.', ['guardar', 'enviar', 'grabar', 'pausar', 'seguir', 'parar', 'activar', 'desactivar']), segundos: numero('Últimos N segundos (60 = un minuto).'), contacto: cadena('A quién enviarlo.'), ultimo: { type: 'boolean', description: 'Enviar el último clip ya guardado.' } }, ['accion']),
+    funcion('crear_evento', 'Evento en Google Calendar (fecha según "Ahora").',
+      { titulo: cadena('Nombre.'), inicio: cadena('AAAA-MM-DDTHH:MM local.'), duracion_min: numero('Omitir = 60.'), todo_el_dia: { type: 'boolean', description: 'Sin hora.' }, lugar: cadena('Lugar.') }, ['titulo', 'inicio']),
+    funcion('clips', 'Clips del juego (video): guardar, enviar por WhatsApp, grabar.',
+      { accion: cadena('', ['guardar', 'enviar', 'grabar', 'pausar', 'seguir', 'parar', 'activar', 'desactivar']), segundos: numero('Últimos N segundos.'), contacto: cadena('A quién.'), ultimo: { type: 'boolean', description: 'El último ya guardado.' } }, ['accion']),
     funcion('buscar_telefono', 'Hace sonar el celular para encontrarlo.', { accion: cadena('', ['empezar', 'parar']) }, ['accion']),
     funcion('controlar_musica', 'Controla la música que está sonando.', { accion: cadena('Qué hacer.', ['pausar', 'reanudar', 'siguiente', 'anterior']) }, ['accion']),
     funcion('mirar_camara', 'Solo para describir lo que ve la webcam. Para mandar foto: enviar_foto_whatsapp.'),
@@ -100,8 +100,10 @@ function herramientas() {
     const aQuien = cadena('Nombre del contacto o del grupo de WhatsApp tal como lo dijo el usuario, o "yo" para mandárselo al propio usuario.');
     lista.push(funcion('enviar_whatsapp', 'Envía un WhatsApp de texto a un contacto, grupo o al usuario; con hora o minutos, queda programado.',
       { contacto: aQuien, mensaje: cadena('El mensaje, en primera persona, como lo escribiría el usuario.'), hora: cadena('Si es para después: HH:MM (24 hs).'), minutos: numero('Si es para después: dentro de N minutos.') }, ['contacto', 'mensaje']));
-    lista.push(funcion('enviar_foto_whatsapp', 'Saca una foto con la webcam y la envía por WhatsApp, sin describirla.',
-      { contacto: aQuien, epigrafe: cadena('Texto opcional.') }, ['contacto']));
+    lista.push(funcion('enviar_foto_whatsapp', 'Foto con la WEBCAM por WhatsApp. Nunca para screenshots.',
+      { contacto: aQuien, epigrafe: cadena('Solo si lo dictó.') }, ['contacto']));
+    lista.push(funcion('enviar_captura_whatsapp', 'Screenshot por WhatsApp.',
+      { contacto: aQuien, monitor: numero('1 principal, 2 segunda'), ventana: cadena('Ej. Chrome') }, ['contacto']));
     lista.push(funcion('enviar_audio_whatsapp', 'Graba la voz del usuario y la envía como nota de voz de WhatsApp.',
       { contacto: aQuien, segundos: numero('Solo si pidió una duración; si no, omitir.') }, ['contacto']));
   }
@@ -310,6 +312,7 @@ async function usar(nombre, a, s, confirmado = false) {
     case 'reproducir_en_tele': return acciones.ejecutarPaso({ tipo: 'reproducir', ...a }, voz);
     case 'controlar_casa': return acciones.ejecutarPaso({ tipo: 'casa', ...a }, voz);
     case 'enviar_whatsapp': return acciones.ejecutarPaso({ tipo: 'whatsapp', ...a }, voz);
+    case 'enviar_captura_whatsapp': return acciones.ejecutarPaso({ tipo: 'clip', accion: 'captura-enviar', contacto: a.contacto, monitor: a.monitor, ventana: a.ventana }, voz);
     case 'enviar_foto_whatsapp': { const r = await acciones.ejecutarPaso({ tipo: 'foto_whatsapp', ...a }, voz); s.foto = null; s.fotoEnviada = true; return r; }
     case 'enviar_audio_whatsapp': { const r = await acciones.ejecutarPaso({ tipo: 'audio_whatsapp', ...a }, voz); return s.pendiente ? `${r} (TODAVÍA NO se mandó: preguntale al usuario si lo mando.)` : r; }
     case 'mirar_camara': if (s.fotoEnviada) return 'La foto ya se mandó; no hace falta mirarla.'; s.foto = Buffer.from(await acciones.pedirFoto()).toString('base64'); s.fotoTipo = 'camara'; return 'Foto tomada. Te la paso en el próximo mensaje.';

@@ -80,6 +80,7 @@ const CONFIG_DEFECTO = {
   // (con el sonido de Windows y/o el micrófono) y con un atajo, una orden de voz o un botón los guarda en un video.
   // Solo corre en los modos que la tienen habilitada (Ajustes → Modos). calidad: '480p' | '720p' | '1080p' | '1440p'. audioKbps: 96 | 128 | 192.
   clips: {
+    capturaDe: 'principal', // screenshots sin decir de qué: 'principal' o 'mouse'
     activo: false, segundos: 90, calidad: '720p', fps: 30, sistema: true, microfono: true, volumenMic: 1, volumenSistema: 0.8, audioKbps: 128,
     carpeta: '', porJuego: true, sinJuego: 'Varios', atajo: 'Alt+F10', pantalla: 0,
     grabarPantalla: 'principal', // qué pantalla graba el botón "Pantalla": 'principal' | 'preguntar' | número de pantalla (1, 2, ...)

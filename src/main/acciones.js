@@ -57,13 +57,14 @@ async function pasoClip(paso) {
       try { return await whatsapp.enviarVideo(contacto, fs.readFileSync(p.archivo)); } finally { if (p.temporal) { try { fs.unlinkSync(p.archivo); } catch {} } }
     }
     // Capturas de pantalla: se guardan junto a los clips; "enviar" saca una nueva (o manda la última si se pidió "la última").
-    case 'captura': { const c = await clips.capturarYAvisar(); return `Captura guardada${c.juego ? ` en la carpeta de ${c.juego}` : ''}.`; }
+    case 'captura': { const c = await clips.capturarYAvisar({ monitor: paso.monitor, ventana: paso.ventana }); return `Captura guardada${c.juego ? ` en la carpeta de ${c.juego}` : ''}.`; }
     case 'captura-enviar': {
       const contacto = paso.contacto || leer().clips.enviarA;
       if (!contacto) throw new Error('Decime a quién se la mando.');
       const previa = paso.ultimo ? clips.ultimaDeCaptura() : null;
-      const c = previa && fs.existsSync(previa.archivo) ? previa : await clips.capturarYAvisar();
-      return whatsapp.enviarFoto(contacto, clips.capturaParaEnviar(c.archivo));
+      const c = previa && fs.existsSync(previa.archivo) ? previa : await clips.capturarYAvisar({ monitor: paso.monitor, ventana: paso.ventana });
+      // Sin texto inventado: solo lo que haya dictado el usuario.
+      return whatsapp.enviarFoto(contacto, clips.capturaParaEnviar(c.archivo), paso.texto || '');
     }
     case 'grabar': return clips.empezarGrabacion(['pantalla', 'ventana', 'recuadro'].includes(paso.modo) ? paso.modo : undefined);
     case 'pausar': return clips.pausarGrabacion(true);
