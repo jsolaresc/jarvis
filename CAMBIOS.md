@@ -2,6 +2,13 @@
 
 Cada Release de GitHub toma de acá la sección de su versión. Al subir de versión, sumar la sección nueva arriba de todo.
 
+## 1.1.24
+
+**Screenshots**
+- **Entiende de qué pantalla o ventana**: "screenshot de la pantalla principal", "del segundo monitor", "de Chrome" (o cualquier ventana abierta), en cualquier orden de la frase.
+- **Sin aclarar, manda la pantalla principal** aunque Jarvis esté en otra. Se cambia en Ajustes → Clips → "Screenshots de".
+- Ya no manda una foto de la webcam cuando pedís un screenshot, y no agrega texto que no dictaste.
+
 ## 1.1.23
 
 **App del celular**
