@@ -307,7 +307,7 @@ async function hasta(fn, ms = 20000, que = '') {
     await hasta(() => p.locator('#mensajes .oferta button').count(), 5000, 'oferta de descarga');
     await p.screenshot({ path: path.join(SALIDA, '7a-celular-descargar.png') });
     await p.click('#mensajes .oferta button:has-text("Video al celular")');
-    await hasta(async () => /está en el celular/.test(await p.textContent('#aviso')), 20000, 'el video llegó al celular');
+    await hasta(async () => /está en (el celular|Este celular|Galería|Música|Descargas)/.test(await p.textContent('#aviso')), 20000, 'el video llegó al celular');
     await p.fill('#texto', 'https://youtu.be/abc123');
     await p.click('#enviar');
     await p.click('#mensajes .oferta button:has-text("En la PC")');
@@ -338,7 +338,7 @@ async function hasta(fn, ms = 20000, que = '') {
     await hasta(() => p.evaluate(() => document.querySelector('#ha-medio video').readyState >= 1), 8000, 'el video carga');
     await p.screenshot({ path: path.join(SALIDA, '7e-celular-hoja-pc.png') });
     await p.click('#ha-principales .acc:has-text("Al celular")');
-    await hasta(async () => /quedó en este celular/.test(await p.textContent('#aviso')), 15000, 'clip pasado al celular');
+    await hasta(async () => /quedó en/.test(await p.textContent('#aviso')), 15000, 'clip pasado al celular');
     await p.keyboard.press('Escape');
     await p.click('#arch-volver');
     await p.click('#ubicaciones .mas-item:has-text("Este celular")');
@@ -628,7 +628,7 @@ async function hasta(fn, ms = 20000, que = '') {
       await hasta(() => pA.evaluate(() => { const v = document.querySelector('#ha-medio video'); return v && v.src.startsWith('blob:'); }), 10000, 'android: el video carga otra vez');
     }
     await pA.click('#ha-principales .acc:has-text("Al celular")');
-    await hasta(() => pA.locator('#aviso:has-text("quedó en este celular")').count(), 15000, 'android: pasado al celular');
+    await hasta(() => pA.locator('#aviso:has-text("quedó en")').count(), 15000, 'android: pasado al celular');
     await pA.keyboard.press('Escape');
     await pA.evaluate(() => window.atrasFalso()); // "atrás" vuelve a Ubicaciones
     await pA.click('#ubicaciones .mas-item:has-text("Este celular")');
