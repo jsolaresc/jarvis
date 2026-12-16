@@ -49,6 +49,44 @@ public class JarvisWebViewClient extends BridgeWebViewClient {
     public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
         Uri u = request.getUrl();
         String ruta = u.getPath();
+        // Los archivos de la carpeta Jarvis (Galería): la app los muestra y reproduce desde acá (con "Range" para adelantar videos).
+        if ("localhost".equals(u.getHost()) && "/publico".equals(ruta) && "GET".equalsIgnoreCase(request.getMethod())) {
+            String cual = u.getQueryParameter("u");
+            if (cual == null || !cual.startsWith("content://media/")) return new WebResourceResponse("text/plain", "utf-8", 400, "Bad Request", new HashMap<>(), new ByteArrayInputStream(new byte[0]));
+            try {
+                Uri cu = Uri.parse(cual);
+                android.content.ContentResolver cr = view.getContext().getContentResolver();
+                long largo = -1;
+                try (android.content.res.AssetFileDescriptor fd = cr.openAssetFileDescriptor(cu, "r")) { if (fd != null) largo = fd.getLength(); }
+                String mime = cr.getType(cu); if (mime == null) mime = "application/octet-stream";
+                Map<String, String> cab = new HashMap<>();
+                cab.put("Accept-Ranges", "bytes");
+                cab.put("Cache-Control", "no-store");
+                java.io.InputStream in = cr.openInputStream(cu);
+                String rango = request.getRequestHeaders() == null ? null : request.getRequestHeaders().get("Range");
+                if (rango == null && request.getRequestHeaders() != null) rango = request.getRequestHeaders().get("range");
+                if (rango != null && rango.startsWith("bytes=") && largo > 0) {
+                    String[] p = rango.substring(6).split("-", 2);
+                    long desde = p[0].isEmpty() ? 0 : Long.parseLong(p[0].trim());
+                    long hasta = p.length > 1 && !p[1].trim().isEmpty() ? Math.min(largo - 1, Long.parseLong(p[1].trim())) : largo - 1;
+                    long saltar = desde; while (saltar > 0) { long s2 = in.skip(saltar); if (s2 <= 0) break; saltar -= s2; }
+                    final long cuantos = hasta - desde + 1;
+                    final java.io.InputStream base = in;
+                    java.io.InputStream limitado = new java.io.FilterInputStream(base) {
+                        long quedan = cuantos;
+                        @Override public int read() throws java.io.IOException { if (quedan <= 0) return -1; int b = super.read(); if (b >= 0) quedan--; return b; }
+                        @Override public int read(byte[] b, int off, int len) throws java.io.IOException { if (quedan <= 0) return -1; int r = super.read(b, off, (int) Math.min(len, quedan)); if (r > 0) quedan -= r; return r; }
+                    };
+                    cab.put("Content-Range", "bytes " + desde + "-" + hasta + "/" + largo);
+                    cab.put("Content-Length", String.valueOf(cuantos));
+                    return new WebResourceResponse(mime, null, 206, "Partial Content", cab, limitado);
+                }
+                if (largo > 0) cab.put("Content-Length", String.valueOf(largo));
+                return new WebResourceResponse(mime, null, 200, "OK", cab, in);
+            } catch (Exception e) {
+                return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", new HashMap<>(), new ByteArrayInputStream(new byte[0]));
+            }
+        }
         // Lo que hizo el celular (un video editado, una descarga de yt-dlp): la app lo lee de acá y lo guarda entre sus archivos.
         if ("localhost".equals(u.getHost()) && ruta != null && ruta.startsWith("/trabajo/") && "GET".equalsIgnoreCase(request.getMethod())) {
             java.io.File f = new java.io.File(JarvisMediosPlugin.carpetaTrabajo(view.getContext()), new java.io.File(Uri.decode(ruta.substring(9))).getName());

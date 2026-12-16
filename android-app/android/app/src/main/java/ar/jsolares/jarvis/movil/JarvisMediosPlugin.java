@@ -45,6 +45,7 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -200,6 +201,75 @@ public class JarvisMediosPlugin extends Plugin {
                 }
             }, 500);
         });
+    }
+
+    // ---------- La carpeta "Jarvis" del celular (se ve en la Galería) ----------
+    // Lo que llega al celular (de la PC, de yt-dlp, un video editado) se guarda ahí directamente, sin pasar por la
+    // página: se baja de la PC con su dirección y su token, o se copia de la carpeta de trabajo.
+    private static final ExecutorService GUARDAR = java.util.concurrent.Executors.newFixedThreadPool(2);
+
+    @PluginMethod
+    public void guardarPublico(PluginCall call) {
+        if (!Galeria.disponible()) { call.reject("Hace falta Android 10 o más nuevo.", "SIN_GALERIA"); return; }
+        final String id = call.getString("id", UUID.randomUUID().toString());
+        final String origen = call.getString("origen", "");
+        final String url = call.getString("url", "");
+        final JSObject cabeceras = call.getObject("cabeceras", new JSObject());
+        final String nombre = call.getString("nombre", "archivo").replaceAll("[\\\\/:*?\"<>|]", "_");
+        final String mimePedido = call.getString("mime", "");
+        GUARDAR.execute(() -> {
+            Uri destino = null;
+            java.io.InputStream in = null; java.net.HttpURLConnection con = null; File temp = null;
+            try {
+                long total = 0; String mime = mimePedido;
+                if (origen.startsWith("trabajo:")) {
+                    temp = new File(carpetaTrabajo(getContext()), new File(origen.substring(8)).getName());
+                    if (!temp.isFile()) throw new Exception("El archivo ya no está.");
+                    in = new java.io.FileInputStream(temp); total = temp.length();
+                } else {
+                    if (!url.startsWith("http://") && !url.startsWith("https://")) throw new Exception("Dirección inválida.");
+                    con = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+                    con.setConnectTimeout(10000); con.setReadTimeout(60000);
+                    java.util.Iterator<String> k = cabeceras.keys();
+                    while (k.hasNext()) { String n = k.next(); con.setRequestProperty(n, cabeceras.getString(n)); }
+                    int st = con.getResponseCode();
+                    if (st == 404) throw new Exception("El archivo ya no está en la PC.");
+                    if (st >= 400) throw new Exception("La PC contestó " + st + ".");
+                    in = con.getInputStream(); total = con.getContentLengthLong();
+                    if (mime == null || mime.isEmpty()) mime = con.getContentType();
+                }
+                mime = Galeria.mimeDe(nombre, mime);
+                destino = Galeria.crear(getContext(), nombre, mime);
+                long n = 0; long ultimo = 0;
+                try (java.io.OutputStream out = getContext().getContentResolver().openOutputStream(destino)) {
+                    byte[] buf = new byte[256 * 1024];
+                    for (int k2; (k2 = in.read(buf)) > 0; ) {
+                        out.write(buf, 0, k2); n += k2;
+                        long ahora = System.currentTimeMillis();
+                        if (ahora - ultimo > 400) { ultimo = ahora; notifyListeners("publicoProgreso", new JSObject().put("id", id).put("n", n).put("total", total)); }
+                    }
+                }
+                if (total > 0 && n != total) throw new Exception("Se cortó a mitad de camino. Probá de nuevo.");
+                Galeria.terminar(getContext(), destino);
+                if (temp != null) temp.delete();
+                JSObject r = new JSObject();
+                r.put("uri", destino.toString()); r.put("bytes", n); r.put("mime", mime); r.put("donde", Galeria.carpetaDe(mime));
+                call.resolve(r);
+            } catch (Exception e) {
+                if (destino != null) Galeria.borrar(getContext(), destino);
+                call.reject(e.getMessage() == null ? "No pude guardarlo." : e.getMessage());
+            } finally {
+                try { if (in != null) in.close(); } catch (Exception ignorada) { }
+                if (con != null) con.disconnect();
+            }
+        });
+    }
+
+    @PluginMethod
+    public void borrarPublico(PluginCall call) {
+        String u = call.getString("uri", "");
+        if (u.startsWith("content://media/")) Galeria.borrar(getContext(), Uri.parse(u));
+        call.resolve();
     }
 
     @PluginMethod

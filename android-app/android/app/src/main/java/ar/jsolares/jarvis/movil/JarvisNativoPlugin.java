@@ -646,6 +646,10 @@ public class JarvisNativoPlugin extends Plugin {
                 carpeta.mkdirs();
                 a.archivo = new File(carpeta, a.nombre);
                 a.salida = new FileOutputStream(a.archivo);
+            } else if ("galeria".equals(a.destino) && Galeria.disponible()) { // la carpeta Jarvis que se ve en la Galería
+                a.mime = Galeria.mimeDe(a.nombre, a.mime);
+                a.uri = Galeria.crear(getContext(), a.nombre, a.mime);
+                a.salida = getContext().getContentResolver().openOutputStream(a.uri);
             } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 ContentValues v = new ContentValues();
                 v.put(MediaStore.MediaColumns.DISPLAY_NAME, a.nombre);
@@ -716,6 +720,11 @@ public class JarvisNativoPlugin extends Plugin {
                 elegir.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 getActivity().startActivity(elegir);
                 r.put("donde", "compartir");
+            } else if ("galeria".equals(a.destino) && a.uri != null) {
+                Galeria.terminar(getContext(), a.uri);
+                r.put("uri", a.uri.toString());
+                r.put("mime", a.mime);
+                r.put("donde", Galeria.carpetaDe(a.mime));
             } else if (a.uri != null) {
                 ContentValues v = new ContentValues();
                 v.put(MediaStore.MediaColumns.IS_PENDING, 0);

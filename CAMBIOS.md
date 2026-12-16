@@ -2,6 +2,15 @@
 
 Cada Release de GitHub toma de acá la sección de su versión. Al subir de versión, sumar la sección nueva arriba de todo.
 
+## 1.1.25
+
+**Jarvis Mobile: carpeta "Jarvis" en el celular**
+- Todo lo que llega al celular queda en una carpeta **Jarvis** que se ve en la Galería: archivos que pasás de la PC, videos bajados con yt-dlp (en la PC o en el celular) y videos editados.
+- Fotos y videos van a Imágenes → Jarvis (un álbum en la Galería); audios a Música → Jarvis; el resto a Descargas → Jarvis.
+- Lo que ya tenías guardado adentro de la app se pasa solo a esa carpeta la primera vez.
+- Borrar un archivo desde Jarvis también lo borra de la Galería. Se puede apagar en Ajustes (y vuelve a guardarse solo dentro de la app).
+- Android baja los archivos directo a la carpeta: más rápido y sin trabar la app con archivos grandes.
+
 ## 1.1.24
 
 **Screenshots**

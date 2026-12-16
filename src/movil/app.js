@@ -141,6 +141,25 @@ async function revisarCierres() {
   } catch {}
 }
 setTimeout(revisarCierres, 4000);
+// Lo que quedó guardado adentro de la app (versiones anteriores) pasa una vez a la carpeta Jarvis de la Galería.
+async function pasarViejosAGaleria() {
+  if (!enGaleria() || guardado.leer('galeria.migrado', false)) return;
+  const viejos = local.lista().filter((x) => !x.uri);
+  let pasados = 0;
+  for (const it of viejos) {
+    try {
+      const blob = await local.blob(it.id);
+      const r = await aAndroid(blob, it.nombre, 'galeria');
+      if (!r || !r.uri) break; // este Android no tiene la carpeta (o la app es vieja): se deja como está
+      await (await local.cache()).delete(local.clave(it.id));
+      local.escribir(local.lista().map((x) => (x.id === it.id ? { ...x, uri: r.uri, mime: r.mime || x.mime, donde: r.donde } : x)));
+      pasados++;
+    } catch { /* si uno falla, sigue con el resto */ }
+  }
+  guardado.escribir('galeria.migrado', true);
+  if (pasados) aviso(`Pasé ${pasados} ${pasados === 1 ? 'archivo' : 'archivos'} a la carpeta Jarvis: ya se ven en la Galería.`, { tipo: 'bien', ms: 7000 });
+}
+setTimeout(() => pasarViejosAGaleria().catch(() => {}), 6000);
 async function revisarRed() { if (!NATIVO || !nativo.enWifi) return; try { conDatos = !(await nativo.enWifi()).wifi; } catch {} }
 const baseActual = () => { const pc = pcElegida(); return !pc ? '' : modoAfuera && baseAfuera ? baseAfuera : pc.base; };
 const u = (ruta) => { const b = baseActual(); return b && typeof ruta === 'string' && ruta.startsWith('/api/') ? b + ruta : ruta; };
@@ -529,15 +548,25 @@ async function pensarEnCelu(texto) {
 }
 
 // ---------- Archivos guardados en este celular ----------
-// Se guardan dentro de la app (Cache Storage del navegador: aguanta archivos grandes y no los borra al actualizar).
-// La lista con nombre/tipo/tamaño va aparte. La app no puede ver la galería ni las carpetas del celular (Android no
-// se lo permite a una app web): solo lo que se bajó con Jarvis. "Guardar en Descargas" deja una copia en el celular.
+// En la app de Android (Android 10 o más nuevo) van a la carpeta "Jarvis" del celular, que se ve en la Galería:
+// fotos y videos en Imágenes/Jarvis, audios en Música/Jarvis, el resto en Descargas/Jarvis. Los baja Android
+// directo (de la PC, de yt-dlp o de un video editado), sin pasar por la página. Si no se puede, quedan dentro de la
+// app (Cache Storage), como antes. La lista con nombre/tipo/tamaño va aparte.
+const enGaleria = () => NATIVO && MEDIOS && typeof MEDIOS.guardarPublico === 'function' && guardado.leer('galeria', true);
+const dondeQuedo = (it) => (it && it.uri ? (String(it.mime || '').match(/^(image|video)\//) ? 'Galería → Jarvis' : String(it.mime || '').startsWith('audio/') ? 'Música → Jarvis' : 'Descargas → Jarvis') : 'Este celular');
+const destinoCelu = () => (enGaleria() ? 'galeria' : 'descargas');
+const textoDonde = (donde) => String(donde || 'Download/Jarvis').replace('Pictures/', 'Galería → ').replace('Music/', 'Música → ').replace('Download/', 'Descargas → ');
+const srcPublico = (uri) => `/publico?u=${encodeURIComponent(uri)}`;
 const local = {
   cache: () => caches.open('jarvis-archivos'),
   lista() { return guardado.leer('archivos', []); },
   escribir(l) { guardado.escribir('archivos', l); },
   clave: (id) => `/local/${id}`,
   async guardarDesde(url, meta, alAvanzar = () => {}, { conToken = false } = {}) {
+    if (enGaleria() && (url.startsWith('/trabajo/') || url.startsWith('/api/'))) {
+      try { return await local.guardarEnGaleria(url, meta, alAvanzar); }
+      catch (e) { if (e.code !== 'SIN_GALERIA' && !/not implemented|no está implementado/i.test(e.message)) throw e; }
+    }
     const directo = !NATIVO || conToken || modoAfuera; // los enlaces de clips pasan por la app; lo demás va con el token
     const r = await fetch(directo ? u(url) : medio(url), { headers: directo ? { Authorization: `Bearer ${guardado.token}` } : {}, cache: 'no-store' });
     if (!r.ok || !r.body) throw new Error(r.status === 404 ? 'El archivo ya no está en la PC.' : `La PC contestó ${r.status}.`);
@@ -562,9 +591,32 @@ const local = {
     try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch {}
     return item;
   },
-  // Un cuadro del video (a 1 s, o al medio si es más corto), chiquito, para la lista.
-  async cuadro(id) {
-    const u = URL.createObjectURL(await local.blob(id));
+  async guardarEnGaleria(url, meta, alAvanzar) {
+    const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+    const oyente = await MEDIOS.addListener('publicoProgreso', (x) => { if (x.id === id) alAvanzar(x.total ? x.n / x.total : 0); }).catch(() => null);
+    try {
+      const origen = url.startsWith('/trabajo/') ? { origen: `trabajo:${decodeURIComponent(url.slice(9))}` } : { url: baseActual() + url, cabeceras: { Authorization: `Bearer ${guardado.token}` } };
+      const r = await MEDIOS.guardarPublico({ id, nombre: meta.nombre, mime: meta.mime || '', ...origen });
+      const item = { id, nombre: meta.nombre, tipo: meta.tipo, bytes: r.bytes, fecha: Date.now(), mime: r.mime, uri: r.uri, donde: r.donde };
+      if (/^(video|image)\//.test(r.mime)) item.miniatura = await local.cuadro(id, { src: srcPublico(r.uri), imagen: r.mime.startsWith('image/') }).catch(() => '');
+      local.escribir([item, ...local.lista()]);
+      alAvanzar(1);
+      return item;
+    } finally { if (oyente && oyente.remove) oyente.remove(); }
+  },
+  item: (id) => local.lista().find((x) => x.id === id),
+  // Para reproducir o mostrar: lo de la Galería se lee directo (se puede adelantar); lo viejo, desde la app.
+  async src(id) { const it = local.item(id); return it && it.uri ? srcPublico(it.uri) : URL.createObjectURL(await local.blob(id)); },
+  // Un cuadro del video (a 1 s, o al medio si es más corto), o la foto, chiquito, para la lista.
+  async cuadro(id, { src = '', imagen = false } = {}) {
+    if (imagen) {
+      const im = new Image(); im.src = src;
+      await new Promise((ok, mal) => { im.onload = ok; im.onerror = mal; setTimeout(mal, 8000); });
+      const c = document.createElement('canvas'); c.width = 208; c.height = Math.round(208 * (im.naturalHeight / im.naturalWidth || 1));
+      c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+      return c.toDataURL('image/jpeg', 0.7);
+    }
+    const u = src || URL.createObjectURL(await local.blob(id));
     try {
       const v = document.createElement('video');
       v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = u;
@@ -575,14 +627,18 @@ const local = {
       c.width = 208; c.height = Math.round(208 * (v.videoHeight / v.videoWidth || 9 / 16));
       c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
       return c.toDataURL('image/jpeg', 0.7);
-    } finally { URL.revokeObjectURL(u); }
+    } finally { if (!src) URL.revokeObjectURL(u); }
   },
   async blob(id) {
+    const it = local.item(id);
+    if (it && it.uri) { const r = await fetch(srcPublico(it.uri)); if (!r.ok) throw new Error('Ese archivo ya no está en el celular (¿lo borraste de la Galería?).'); return r.blob(); }
     const r = await (await local.cache()).match(local.clave(id));
     if (!r) throw new Error('Ese archivo ya no está en el celular.');
     return r.blob();
   },
   async borrar(id) {
+    const it = local.item(id);
+    if (it && it.uri && MEDIOS) await MEDIOS.borrarPublico({ uri: it.uri }).catch(() => {});
     await (await local.cache()).delete(local.clave(id));
     local.escribir(local.lista().filter((x) => x.id !== id));
   },
@@ -695,7 +751,7 @@ async function bajarEnCelular(link, modo) {
     await local.guardarDesde(`/trabajo/${encodeURIComponent(r.temp)}`, { nombre: r.nombre, tipo: modo === 'audio' ? 'audio' : 'video', bytes: r.bytes });
     MEDIOS.borrarTemp({ nombre: r.temp }).catch(() => {});
     d.estado = 'listo';
-    aviso(`Listo: "${d.nombre}" está en el celular.`, { tipo: 'bien', ms: 5000, accion: { texto: 'Ver', hacer: () => irAUbicacion('celular') } });
+    aviso(`Listo: "${d.nombre}" está en ${dondeQuedo(local.lista()[0])}.`, { tipo: 'bien', ms: 5000, accion: { texto: 'Ver', hacer: () => irAUbicacion('celular') } });
     if (hojaActual === 'archivos') pintarArchivos();
     setTimeout(() => { const k = descargasCelu.indexOf(d); if (k >= 0) descargasCelu.splice(k, 1); pintarDescargas(); }, 8000);
   } catch (e) {
@@ -772,7 +828,7 @@ async function traer(d) {
   try {
     await local.guardarDesde(d.bajar, { nombre: d.archivo || d.nombre, tipo: d.modo === 'audio' ? 'audio' : 'video', bytes: d.bytes }, (f) => { trayendo.set(d.id, f); pintarDescargas(); });
     await api('/api/descargas/recibido', { metodo: 'POST', cuerpo: { id: d.id } }).catch(() => {});
-    aviso(`Listo: "${d.nombre || d.archivo}" está en el celular.`, { tipo: 'bien', ms: 5000, accion: { texto: 'Ver', hacer: () => irAUbicacion('celular') } });
+    aviso(`Listo: "${d.nombre || d.archivo}" está en ${dondeQuedo(local.lista()[0])}.`, { tipo: 'bien', ms: 5000, accion: { texto: 'Ver', hacer: () => irAUbicacion('celular') } });
     fase('ok', 1400);
   } catch (e) {
     aviso(`No pude traerlo al celular: ${e.message}`, { tipo: 'mal', ms: 7000 });
@@ -900,7 +956,7 @@ async function traerParaVer(a, reproductor, boton) {
 }
 async function abrirArchivo(a, enCel = donde === 'celular') {
   let src = medio(a.ver);
-  if (enCel) { try { src = URL.createObjectURL(await local.blob(a.id)); } catch (e) { aviso(e.message, { tipo: 'mal' }); return; } }
+  if (enCel) { try { src = await local.src(a.id); } catch (e) { aviso(e.message, { tipo: 'mal' }); return; } }
   const traer = NATIVO && !enCel; // en la app de Android, lo de la PC se trae al tocar Reproducir
   abierto = { a, enCel, url: enCel ? src : '' };
   const reproductor = a.tipo === 'audio' ? h('audio', { controls: '', ...(traer ? {} : { src }), preload: 'metadata' }) : h('video', { controls: '', playsinline: '', ...(traer ? { poster: a.miniatura ? medio(a.miniatura) : '' } : { src }), preload: 'metadata' });
@@ -1035,7 +1091,7 @@ function editarEnCelular({ externo = null } = {}) {
           const item = await local.guardarDesde(`/trabajo/${encodeURIComponent(res.temp)}`, { nombre: `${base} (editado).mp4`, tipo: 'video', bytes: res.bytes });
           MEDIOS.borrarTemp({ nombre: res.temp }).catch(() => {});
           if (reemplazar && a) { await local.borrar(a.id); const l = local.lista(); const k = l.findIndex((x) => x.id === item.id); if (k >= 0) { l[k].nombre = a.nombre; local.escribir(l); } }
-          aviso(reemplazar ? 'Listo: el video quedó editado.' : 'Listo: el video editado está en "Este celular".', { tipo: 'bien', ms: 6000, accion: { texto: 'Ver', hacer: () => irAUbicacion('celular') } });
+          aviso(reemplazar ? 'Listo: el video quedó editado.' : `Listo: el video editado está en ${dondeQuedo(local.lista()[0])}.`, { tipo: 'bien', ms: 6000, accion: { texto: 'Ver', hacer: () => irAUbicacion('celular') } });
           cerrarHoja(); if (hojaActual === 'archivos') pintarArchivos();
         } finally {
           if (oyente && oyente.remove) oyente.remove();
@@ -1126,7 +1182,7 @@ async function pasarAlCelular() {
   const { a } = abierto;
   await trabajando(null, async () => {
     await local.guardarDesde(a.ver, { nombre: a.nombre, tipo: a.tipo, bytes: a.bytes }, (f) => progreso(f));
-    aviso('Listo, quedó en este celular.', { tipo: 'bien' });
+    aviso(`Listo: quedó en ${dondeQuedo(local.lista()[0])}.`, { tipo: 'bien' });
   });
 }
 async function pasarAPC() {
@@ -1164,9 +1220,10 @@ async function aAndroid(blob, nombre, destino) {
   } catch (e) { await nativo.archivoCancelar({ id }).catch(() => {}); progreso(null); throw e; }
 }
 async function exportar() {
+  if (abierto.a.uri) { aviso(`Ya está en el celular: ${String(abierto.a.donde || 'Jarvis').replace('Pictures', 'Imágenes').replace('Music', 'Música').replace('Download', 'Descargas')}.`, { tipo: 'bien', ms: 5000 }); return; }
   const blob = await local.blob(abierto.a.id);
   if (NATIVO) {
-    await trabajando(null, async () => { await aAndroid(blob, abierto.a.nombre, 'descargas'); aviso('Listo: quedó en Descargas → Jarvis, en el celular.', { tipo: 'bien', ms: 5000 }); });
+    await trabajando(null, async () => { const r = await aAndroid(blob, abierto.a.nombre, destinoCelu()); aviso(`Listo: quedó en ${textoDonde(r && r.donde)}.`, { tipo: 'bien', ms: 5000 }); });
     return;
   }
   const u = URL.createObjectURL(blob);
@@ -3137,10 +3194,10 @@ async function bajarVarios(archivos, como) {
   for (const [i, x] of archivos.entries()) {
     aviso(`Trayendo ${i + 1} de ${archivos.length}…`, { ms: 0 });
     const blob = await traerDePC(`/api/pc-archivos/bajar?c=${encodeURIComponent(pcc.c)}&r=${encodeURIComponent(unir(pcc.r, x.nombre))}`, (f) => aviso(`Trayendo ${i + 1} de ${archivos.length}: ${Math.round(f * 100)} %`, { ms: 0 }), x.bytes);
-    if (como === 'bajar') { if (NATIVO) await aAndroid(blob, x.nombre, 'descargas'); else { const enlace = URL.createObjectURL(blob); const a = h('a', { href: enlace, download: x.nombre }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(enlace), 60000); } }
+    if (como === 'bajar') { if (NATIVO) await aAndroid(blob, x.nombre, destinoCelu()); else { const enlace = URL.createObjectURL(blob); const a = h('a', { href: enlace, download: x.nombre }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(enlace), 60000); } }
     else blobs.push(new File([blob], x.nombre, { type: blob.type }));
   }
-  if (como === 'bajar') { aviso(NATIVO ? `Listo: ${archivos.length === 1 ? 'está' : 'están'} en Descargas → Jarvis.` : 'Listo, en Descargas.', { tipo: 'bien', ms: 5000 }); return; }
+  if (como === 'bajar') { aviso(NATIVO ? `Listo: ${archivos.length === 1 ? 'está' : 'están'} en la carpeta Jarvis${enGaleria() ? ' (fotos y videos, en la Galería)' : ' de Descargas'}.` : 'Listo, en Descargas.', { tipo: 'bien', ms: 5000 }); return; }
   aviso('');
   if (NATIVO && blobs.length === 1) { await aAndroid(blobs[0], blobs[0].name, 'compartir'); return; }
   if (navigator.canShare && navigator.canShare({ files: blobs })) { await navigator.share({ files: blobs }).catch((e) => { if (e.name !== 'AbortError') throw e; }); return; }
@@ -3194,7 +3251,7 @@ function abrirDePC(x) {
     if (avisarDatos()) return;
     if (await trabajando(null, async () => {
       const blob = await traerDePC(ruta, (f) => progreso(f), x.bytes);
-      if (NATIVO) { await aAndroid(blob, x.nombre, 'descargas'); aviso('Listo: está en Descargas → Jarvis.', { tipo: 'bien', ms: 5000 }); return; }
+      if (NATIVO) { const r = await aAndroid(blob, x.nombre, destinoCelu()); aviso(`Listo: está en ${textoDonde(r && r.donde)}.`, { tipo: 'bien', ms: 5000 }); return; }
       const enlace = URL.createObjectURL(blob); const a = h('a', { href: enlace, download: x.nombre }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(enlace), 60000);
       aviso('Listo: está en Descargas.', { tipo: 'bien' });
     })) hoja.close();
@@ -3215,7 +3272,7 @@ function abrirDePC(x) {
     ['compartir', 'Compartir', compartirPC],
     ['whatsapp', 'WhatsApp', () => { hoja.close(); setTimeout(() => mandarPorWhatsAppDesdePC([x]), 50); }],
     ['pc', 'Abrir en la PC', async () => { if (await trabajando(null, async () => { const r = await api('/api/pc-archivos/abrir', { metodo: 'POST', cuerpo: { c, r: rel } }); aviso(r.texto || 'Listo, lo abrí en la PC.', { tipo: 'bien' }); })) hoja.close(); }],
-  ], esMedio ? [['play', 'Guardar en Jarvis para verlo acá', async () => { if (avisarDatos()) return; if (await trabajando(null, async () => { await local.guardarDesde(ruta, { nombre: x.nombre, tipo: tipo === 'audio' ? 'audio' : 'video', bytes: x.bytes }, (f) => progreso(f), { conToken: true }); aviso('Listo: está en Este celular.', { tipo: 'bien' }); })) hoja.close(); }]] : []);
+  ], esMedio ? [['play', 'Guardar en Jarvis para verlo acá', async () => { if (avisarDatos()) return; if (await trabajando(null, async () => { await local.guardarDesde(ruta, { nombre: x.nombre, tipo: tipo === 'audio' ? 'audio' : 'video', bytes: x.bytes }, (f) => progreso(f), { conToken: true }); aviso(`Listo: está en ${dondeQuedo(local.lista()[0])}.`, { tipo: 'bien' }); })) hoja.close(); }]] : []);
   hoja.showModal();
 }
 // Subir del celular a la carpeta que estás viendo (en casa o desde afuera).
@@ -3866,6 +3923,7 @@ function pintarAjustes() {
         h('div', { class: 'fila' }, h('button', { type: 'button', class: 'chico', onclick: async (ev) => { ev.currentTarget.disabled = true; await actualizarIA(); pintarAjustes(); } }, 'Actualizar'), botonInfo('cerebro'))),
       iaDisponible() && !soloCelu() ? interruptor(guardado.leer('ia.donde', 'auto') === 'celular', 'Que piense el celular aunque la PC esté', null, (v) => guardado.escribir('ia.donde', v ? 'celular' : 'auto')) : null,
       fila('Ciudad para el clima', null, (() => { const c = entrada(guardado.leer('ia.ciudad', ''), { placeholder: 'Buenos Aires', maxlength: '60', 'aria-label': 'Ciudad para el clima' }); c.addEventListener('change', () => guardado.escribir('ia.ciudad', c.value.trim())); return c; })()),
+      MEDIOS ? interruptor(guardado.leer('galeria', true), 'Guardar en la carpeta Jarvis (se ve en la Galería)', 'galeria', (v) => guardado.escribir('galeria', v)) : null,
       MEDIOS ? interruptor(guardado.leer('descarga.enCelular', true), 'Lo que bajás "al celular", lo baja el celular', 'bajarcelu', (v) => guardado.escribir('descarga.enCelular', v)) : null,
       MEDIOS ? filaExtra(fila) : null),
     NATIVO ? seccion('Seguridad',
@@ -4010,6 +4068,7 @@ const INFOS = {
   rutinas: ['Rutinas', ['Una rutina es una lista de pasos que hace la PC: abrir programas, mandar mensajes, cambiar el audio…', 'Tocá "Hacer" para hacerla ahora, o la rutina para cambiarla.', 'Pueden hacerse solas: a una hora, al abrir un juego o al llegar a casa.']],
   cerebro: ['Jarvis sin la PC', ['Si la PC está apagada o no contesta, el celular entiende el pedido solo, con tus claves gratuitas de IA (las comparte la PC si en Ajustes → Celular está permitido).', 'Sin la PC puede: abrir apps y links, dejar armado un WhatsApp, llamar, alarmas, temporizadores, recordatorios, clima, música, descargas al celular y tus rutinas del celular.', 'Lo que solo hace la PC (programas, juegos, teles, luces, clips) queda en la fila y sale cuando vuelve.']],
   extra: ['Extra de descargas', ['Para bajar videos y audios en el propio celular, sin la PC, hace falta yt-dlp y ffmpeg. Van en un extra aparte (~35 MB) para que Jarvis pese poco.', 'Se instala una sola vez como una app chiquita sin ícono ("Jarvis Descargas"). Al actualizar Jarvis no se vuelve a bajar.', 'Sin el extra, lo que pedís "al celular" lo baja la PC y el celular se lo trae.']],
+  galeria: ['Carpeta Jarvis', ['Lo que pasás de la PC, lo que bajás y los videos que editás quedan en una carpeta "Jarvis" del celular.', 'Fotos y videos: Imágenes → Jarvis (un álbum en la Galería). Audios: Música → Jarvis. El resto: Descargas → Jarvis.', 'Apagado: quedan solo dentro de la app (no se ven en la Galería).']],
   bajarcelu: ['Descargas en el celular', ['"Video al celular" y "Solo audio" los baja el propio celular, con o sin la PC, y quedan en Este celular.', '"En la PC" lo baja la PC (si no contesta, queda en la fila).', 'Apagado: la PC baja todo y el celular se lo trae, como antes.']],
   notispc: ['Avisos del celular en la PC', ['Lo que avisan las apps del celular (mensajes, bancos, envíos…) aparece en el notch de la PC, para no tener que mirar el teléfono.', 'WhatsApp no se manda: la PC ya lo recibe y no queremos avisos repetidos. Podés sumar otras apps a esa lista.', 'Android pide un permiso especial ("Acceso a notificaciones"). Nada se guarda en internet: va directo a tu PC.']],
   instante: ['Avisos al instante', ['Movimiento en la cámara, rutinas que se hicieron solas y otros avisos de la PC, en el momento, aunque la app esté cerrada.', 'También hace falta para encontrar el celular: decile a Jarvis en la PC "¿dónde está mi celular?" y suena como alarma, aunque esté en silencio.', 'Android pide una notificación fija chiquita para seguir conectado. Gasta un poco más de batería.']],
