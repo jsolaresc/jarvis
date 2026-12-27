@@ -2,6 +2,15 @@
 
 Cada Release de GitHub toma de acá la sección de su versión. Al subir de versión, sumar la sección nueva arriba de todo.
 
+## 1.1.26
+
+**Clips**
+- **Si la captura de pantalla se corta, vuelve sola** y no se pierde lo que ya estaba grabado. Antes podía quedar diciendo "Grabando en segundo plano" sin grabar nada.
+- Mientras la reinicia, lo muestra en la pantalla Clips y en el notch.
+- **Ojos "grabando"**: dos luces rojas mientras grabás la pantalla, una ventana o un recuadro, y dos aros en pausa. La grabación de fondo de los clips no los cambia.
+- **Duraciones por voz**: entiende "un minuto treinta" y también "un clip a Nico de dos minutos".
+- "Grabar clip de cuarenta segundos" guarda un clip, en vez de empezar una grabación.
+
 ## 1.1.25
 
 **Jarvis Mobile: carpeta "Jarvis" en el celular**
