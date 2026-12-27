@@ -105,7 +105,15 @@ async function armarFlujo(c, aparte) {
     return { flujo: flujoNuevo, audio: hayAudio, cerrar: async () => { for (const t of flujoNuevo.getTracks()) { try { t.stop(); } catch {} } try { await ctx.close(); } catch {} } };
   }
   tieneAudio = hayAudio;
-  video.addEventListener('ended', () => { if (flujo) { falla('Se cortó la captura de pantalla.'); detener(); } });
+  video.addEventListener('ended', async () => {
+    if (!flujo || flujo.getVideoTracks()[0] !== video) return; // una captura vieja: ya no importa
+    const grababa = manual && !manualAparte; // la grabación a mano salía de esta misma captura: se cierra con lo que llegó a grabar
+    if (grababa) await pararManual(true);
+    if (!flujo || flujo.getVideoTracks()[0] !== video) return;
+    await detener();
+    if (grababa) avisar('clips:grabacion-cortada', {});
+    avisar('clips:captura', { activo: false, corte: 'Windows cortó la captura de pantalla' }); // el proceso principal la vuelve a encender
+  });
   avisar('clips:captura', { captura: `${config.width}x${config.height}@${Math.round(config.frameRate || 0)}`, audio: tieneAudio, formato: tipo });
   return { flujo: flujoNuevo, audio: hayAudio };
 }
@@ -143,16 +151,18 @@ async function iniciar(c) {
   await detener();
   cfg = c;
   const mia = ++generacion;
+  let nuevo;
   try {
     tipo = elegirFormato();
-    flujo = (await armarFlujo(c, false)).flujo;
+    nuevo = (await armarFlujo(c, false)).flujo;
   } catch (e) {
+    if (mia !== generacion) return; // mientras tanto se apagó o se volvió a encender
     flujo = null;
-    falla(e.name === 'NotAllowedError' ? 'Windows no dejó capturar la pantalla.' : `No pude empezar a capturar la pantalla: ${e.message}`);
-    avisar('clips:captura', { activo: false });
+    avisar('clips:captura', { activo: false, corte: e.name === 'NotAllowedError' ? 'Windows no dejó capturar la pantalla' : `No pude empezar a capturar la pantalla: ${e.message}` });
     return;
   }
-  if (mia !== generacion) return;
+  if (mia !== generacion) { for (const t of nuevo.getTracks()) { try { t.stop(); } catch {} } return; }
+  flujo = nuevo;
   nuevoPedazo(mia);
   reloj = setTimeout(girar, SEGUNDOS_POR_PEDAZO * 1000);
   avisar('clips:captura', { activo: true, formato: tipo });
@@ -161,7 +171,7 @@ async function iniciar(c) {
 async function detener() {
   generacion++;
   clearTimeout(reloj);
-  if (manual) await pararManual(true);
+  if (manual && !manualAparte) await pararManual(true); // la de una ventana o un recuadro tiene su propia captura: sigue
   const p = pedazo; pedazo = null;
   if (p && p.grabador.state !== 'inactive') { p.grabador.onstop = null; try { p.grabador.stop(); } catch {} }
   if (flujo) for (const t of flujo.getTracks()) { try { t.stop(); } catch {} }

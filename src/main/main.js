@@ -566,7 +566,13 @@ async function abrirVentanaClips() {
     } catch { responder({}); }
   }, { useSystemPicker: false });
   ventanaClips = new BrowserWindow({ show: false, width: 320, height: 240, webPreferences: { preload: path.join(__dirname, 'preload.js'), session: sesion, backgroundThrottling: false } });
-  ventanaClips.on('closed', () => { ventanaClips = null; });
+  const mia = ventanaClips;
+  mia.on('closed', () => { if (ventanaClips === mia) ventanaClips = null; });
+  mia.webContents.on('render-process-gone', (_e, d) => { // se cayó: se descarta y se abre otra
+    if (ventanaClips === mia) ventanaClips = null;
+    if (!mia.isDestroyed()) mia.destroy();
+    clips.capturaCortada(`se cerró el proceso que graba (${d.reason})`);
+  });
   const lista = new Promise((ok) => ipcMain.once('clips:lista', ok));
   await ventanaClips.loadURL(`${urlBase}/clips.html`);
   await Promise.race([lista, new Promise((ok) => setTimeout(ok, 5000))]);
@@ -575,7 +581,22 @@ ipcMain.on('clips:pedazo', (_e, meta, datos) => clips.recibirPedazo(meta, datos)
 ipcMain.on('clips:trozo', (_e, meta, datos) => clips.recibirTrozo(meta, datos));
 ipcMain.on('clips:trozo-fin', () => clips.finDeTrozos());
 ipcMain.on('clips:captura', (_e, e) => { clips.recibirEstado(e); publicarEstado(); });
-ipcMain.on('clips:error', (_e, { mensaje }) => { avisarClip(mensaje, 'error'); });
+let ultimoAvisoDeClips = { mensaje: '', cuando: 0 };
+ipcMain.on('clips:error', (_e, { mensaje }) => {
+  // El mismo aviso (por ejemplo, el del micrófono) no se repite cada vez que la captura se reinicia sola.
+  if (mensaje === ultimoAvisoDeClips.mensaje && Date.now() - ultimoAvisoDeClips.cuando < 10 * 60 * 1000) return;
+  ultimoAvisoDeClips = { mensaje, cuando: Date.now() };
+  avisarClip(mensaje, 'error');
+});
+// En el registro queda también qué pasaba en la PC, que es lo que suele explicar un corte.
+let ultimoEventoPC = null; // { nombre, cuando }: bloqueo, suspensión, cambio de monitores
+function anotarCorteDeClips(texto) {
+  let pantallas = '';
+  try { pantallas = screen.getAllDisplays().map((d) => `${d.size.width}x${d.size.height}`).join(', '); } catch {}
+  const evento = ultimoEventoPC ? `${ultimoEventoPC.nombre} hace ${Math.round((Date.now() - ultimoEventoPC.cuando) / 1000)} s` : 'ninguno';
+  anotarError('clips', `${texto} Pantallas: ${pantallas || 'ninguna'}. Último evento de Windows: ${evento}.`);
+  publicarEstado();
+}
 function avisarClip(texto, tipo) {
   if (notch && !notch.isDestroyed()) {
     notch.webContents.send('decir', { texto, voz: false });
@@ -678,7 +699,7 @@ async function elegirFuenteDeGrabacion(modo) {
   await new Promise((ok) => setTimeout(ok, 250));
   return { fuenteId: r.id, nombre: modo === 'ventana' ? `"${(elegido && elegido.nombre || 'la ventana').slice(0, 60)}"` : (elegido ? elegido.nombre.split(' · ')[0].toLowerCase() : 'la pantalla') };
 }
-clips.configurar({ abrirVentana: abrirVentanaClips, ordenar: ordenarClips, avisar: avisarClip, elegirFuente: elegirFuenteDeGrabacion });
+clips.configurar({ abrirVentana: abrirVentanaClips, ordenar: ordenarClips, avisar: avisarClip, anotar: anotarCorteDeClips, elegirFuente: elegirFuenteDeGrabacion });
 clips.usarAtajos({
   poner: (atajo, fn) => { try { return globalShortcut.register(atajo, fn); } catch { return false; } },
   quitar: (atajo) => { try { globalShortcut.unregister(atajo); } catch {} },
@@ -1730,6 +1751,9 @@ app.whenReady().then(async () => {
   try {
     const { powerMonitor } = require('electron');
     const pausa = (si) => () => { clips.pausarPorBloqueo(si).catch(() => {}); };
+    const evento = (nombre) => () => { ultimoEventoPC = { nombre, cuando: Date.now() }; };
+    for (const [e, nombre] of [['lock-screen', 'bloqueo'], ['unlock-screen', 'desbloqueo'], ['suspend', 'suspensión'], ['resume', 'vuelta de la suspensión']]) powerMonitor.on(e, evento(nombre));
+    for (const [e, nombre] of [['display-added', 'monitor conectado'], ['display-removed', 'monitor desconectado'], ['display-metrics-changed', 'cambio de resolución']]) screen.on(e, evento(nombre));
     powerMonitor.on('lock-screen', pausa(true)); powerMonitor.on('suspend', pausa(true));
     powerMonitor.on('unlock-screen', pausa(false)); powerMonitor.on('resume', () => { if (powerMonitor.getSystemIdleState(1) !== 'locked') clips.pausarPorBloqueo(false).catch(() => {}); });
   } catch {}

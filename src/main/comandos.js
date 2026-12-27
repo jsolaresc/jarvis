@@ -305,12 +305,21 @@ function esRuido(t) {
 // ---- Clips de video ("guardá el último minuto", "enviá el último minuto a Tomi", "empezá a grabar") ----
 // Cuánto dura el clip pedido: "el último minuto" = 60, "los últimos 30 segundos" = 30, "el último minuto y medio" = 90.
 function duracionClip(t) {
-  if (/\bultim\w* medio minuto\b/.test(t)) return 30;
-  const m = new RegExp(`(?:\\bultim\\w* |\\bde )(?:${NUMERO} )?(segundos?|minutos?)( y medio)?\\b`).exec(t);
+  if (/\b(?:ultim\w*|de) medio minuto\b/.test(t)) return 30;
+  // Después de los minutos: "y medio", "treinta", "y treinta segundos", "quince".
+  const m = new RegExp(`(?:\\bultim\\w* |\\bde )(?:${NUMERO} )?(segundos?|minutos?)(?:( y medio)|(?: y)? ${NUMERO})?\\b`).exec(t);
   if (!m) return null;
   const n = m[1] ? numeroDe(m[1]) : 1;
   if (!n) return null;
-  return m[2].startsWith('minuto') ? n * 60 + (m[3] ? 30 : 0) : n;
+  if (!m[2].startsWith('minuto')) return n;
+  const resto = m[3] ? 30 : m[4] ? numeroDe(m[4]) : 0; // si lo que sigue no es un número ("un minuto a Nico"), no suma nada
+  return n * 60 + (resto > 0 && resto < 60 ? resto : 0);
+}
+// "a Nico de dos minutos": la duración dicha después del nombre no es parte del nombre. Devuelve { contacto, segundos }.
+function separarDuracion(quien) {
+  const m = /^(.+) (del? (?:(?:los|las|el|la) )?(?:ultim\w* )?(?:[a-z0-9]+ ){0,3}?(?:segundos?|minutos?)\b.*)$/.exec(quien);
+  const segundos = m && duracionClip(m[2].replace(/^del (?=ultim)/, '').replace(/^del /, 'de '));
+  return segundos ? { contacto: m[1], segundos } : { contacto: quien, segundos: null };
 }
 const VERBO_MANDAR = '(?:envia|enviar|enviame|enviale|enviarle|manda|mandame|mandale|mandarle|mandar|pasa|pasame|pasale|pasarle|compartile|comparti|compartir|subi|subile|subirle)';
 // ¿Pide un clip de una jugada? Devuelve 'kill' | 'muerte' | 'jugada' o null.
@@ -417,7 +426,9 @@ function reglaClips(t, dicho) {
     return { pasos: [{ tipo: 'clip', accion: 'enviar', contacto: 'yo', ...(duracionClip(m[1]) ? { segundos: duracionClip(m[1]) } : {}), ...(esUltimo(m[1]) ? { ultimo: true } : {}) }] };
   }
   if ((m = new RegExp(`^${VERBO_MANDAR}(?: el| la| un| los| las| ese| este)? (.+?) (?:a|para) (?:el |la )?(.+)$`).exec(t)) && mandable(m[1]) && !/\b(foto|mensaje|audio|mail)\b/.test(m[1]) && !/\bvideo de (?!los |las |ultim)/.test(m[1])) {
-    return { pasos: [{ tipo: 'clip', accion: 'enviar', contacto: comoSeDijo(dicho, m[2]), ...(duracionClip(m[1]) ? { segundos: duracionClip(m[1]) } : {}), ...(esUltimo(m[1]) ? { ultimo: true } : {}) }] };
+    const quien = separarDuracion(m[2]);
+    const segundos = duracionClip(m[1]) || quien.segundos;
+    return { pasos: [{ tipo: 'clip', accion: 'enviar', contacto: comoSeDijo(dicho, quien.contacto), ...(segundos ? { segundos } : {}), ...(esUltimo(m[1]) ? { ultimo: true } : {}) }] };
   }
   if ((m = new RegExp(`^${VERBO_MANDAR} (?:a |al )?(?:el |la )?(.+?) (?:el |la |un |los |las )?((?:.* )?(?:clip|ultim).*)$`).exec(t)) && mandable(m[2]) && !/\b(foto|mensaje|audio|mail)\b/.test(m[2]) && !/^(?:un|una|el|la|los|las)$/.test(m[1])) {
     return { pasos: [{ tipo: 'clip', accion: 'enviar', contacto: comoSeDijo(dicho, m[1]), ...(duracionClip(m[2]) ? { segundos: duracionClip(m[2]) } : {}), ...(esUltimo(m[2]) ? { ultimo: true } : {}) }] };
@@ -429,7 +440,7 @@ function reglaClips(t, dicho) {
     return { pasos: [{ tipo: 'clip', accion: 'guardar', evento: jugada, ...(cuanto ? { segundos: cuanto } : {}) }] };
   }
   // Guardar: "guardá un clip", "clipeá", "guardá el último minuto", "guardame los últimos 30 segundos".
-  if ((m = /^(?:guarda|guardame|guardar|guardalo|clipea|clipeame|clipear|clipealo|salva|salvame|captura|capturame|grabame|graba|grabalo)(?: un| el| ese| eso| lo| los| las| la)?(?: (.*))?$/.exec(t))) {
+  if ((m = /^(?:guarda|guardame|guardar|guardalo|clipea|clipeame|clipear|clipealo|salva|salvame|captura|capturame|grabame|graba|grabar|grabalo)(?: un| el| ese| eso| lo| los| las| la)?(?: (.*))?$/.exec(t))) {
     const resto = m[1] || '';
     const verboClip = /^clipe/.test(t);
     const pidio = (verboClip || habla || cuanto) && !/\b(audio|foto|mensaje|nota|pantalla|partida|juego|musica)\b/.test(resto);

@@ -21,6 +21,7 @@ let elegirFuente = async () => null; // (modo) → { fuenteId, recorte, nombre }
 let abrirVentana = async () => { throw new Error('Los clips no están listos.'); };
 let ordenar = () => {};
 let avisarUsuario = () => {};
+let anotar = () => {}; // deja un renglón en datos/errores.log
 let pedazos = []; // { archivo, inicio, fin, audio }
 let muestras = []; // { t, proceso, producto, titulo }: qué programa estaba al frente
 let espiaPrimerPlano = null;
@@ -38,6 +39,7 @@ function configurar(f) {
   if (f.ordenar) ordenar = f.ordenar;
   if (f.elegirFuente) elegirFuente = f.elegirFuente;
   if (f.avisar) avisarUsuario = f.avisar;
+  if (f.anotar) anotar = f.anotar;
 }
 const cfg = () => leerConfig().clips;
 const modoActual = () => { const c = leerConfig(); return (c.modos || []).find((m) => m.id === c.modo); };
@@ -195,19 +197,68 @@ async function encender() {
       await asegurarFfmpeg();
       await abrirVentana();
       empezarAEspiar();
-      firmaEncendida = firmaDe();
-      volumenesEncendidos = volumenesDe();
-      ordenar('iniciar', { ...cfg(), dispositivoMic: leerConfig().voz.microfono || '' });
+      if (!permitidoAhora()) return; // se bloqueó la PC o cambió el modo mientras arrancaba
       activa = true;
+      iniciarCaptura();
+      vigilar();
       registrarAtajo();
     } catch (e) { ultimoError = e.message; activa = false; avisarUsuario(`Clips: ${e.message}`); }
     finally { encendiendo = null; }
   })();
   return encendiendo;
 }
+function iniciarCaptura() {
+  firmaEncendida = firmaDe();
+  volumenesEncendidos = volumenesDe();
+  ultimaSenal = Date.now();
+  ordenar('iniciar', { ...cfg(), dispositivoMic: leerConfig().voz.microfono || '' });
+}
+
+// ---------- Si la captura se corta, vuelve sola ----------
+// Windows puede cortar la captura (cambio de monitor, suspensión, la placa de video que se reinicia) o la ventana oculta puede caerse. La
+// ventana avisa cuando se corta; si no avisa pero dejan de llegar pedazos, lo nota el vigía. Lo ya grabado no se borra: sigue sirviendo.
+const ESPERAS_REINICIO = [1000, 5000, 15000, 30000, 60000];
+const SIN_PEDAZOS_MS = 30000;
+let corte = ''; // por qué se cortó, o '' si está grabando
+let intentos = 0;
+let relojReinicio = null;
+let relojVigia = null;
+let ultimaSenal = 0; // cuándo llegó el último pedazo (o se encendió)
+function capturaCortada(motivo) {
+  if (!activa || relojReinicio) return;
+  corte = motivo || 'motivo desconocido';
+  // Se anota el primer corte y no cada reintento, para no llenar el registro.
+  if (!intentos) anotar(`Se cortó la captura: ${corte}.`);
+  const espera = ESPERAS_REINICIO[Math.min(intentos, ESPERAS_REINICIO.length - 1)];
+  intentos++;
+  if (intentos === 4) { anotar(`La captura sigue sin volver después de 3 intentos: ${corte}.`); avisarUsuario(`Clips: ${corte}. Sigo intentando.`, 'error'); }
+  relojReinicio = setTimeout(reiniciarCaptura, espera);
+}
+async function reiniciarCaptura() {
+  try {
+    await abrirVentana();
+    relojReinicio = null;
+    if (activa) iniciarCaptura();
+  } catch (e) { relojReinicio = null; capturaCortada(e.message); }
+}
+function olvidarCorte() { clearTimeout(relojReinicio); relojReinicio = null; corte = ''; intentos = 0; }
+function vigilar() {
+  clearInterval(relojVigia);
+  relojVigia = setInterval(revisarCaptura, 10000);
+  if (relojVigia.unref) relojVigia.unref();
+}
+function revisarCaptura(ahora = Date.now()) {
+  if (!activa) return;
+  podar();
+  if (ahora - ultimaSenal < SIN_PEDAZOS_MS) return;
+  if (grabacion && !grabacion.aparte) return; // reiniciar cortaría la grabación a mano, que sale de la misma captura
+  capturaCortada(corte || 'dejó de entregar video');
+}
 function apagar() {
   if (!activa && !encendiendo) return;
   activa = false;
+  olvidarCorte();
+  clearInterval(relojVigia);
   ordenar('detener', {});
   dejarDeEspiar();
   if (registrar && atajoRegistrado) { registrar.quitar(atajoRegistrado); atajoRegistrado = ''; }
@@ -243,13 +294,19 @@ function recibirPedazo(meta, datos) {
       fs.mkdirSync(BUFFER, { recursive: true });
       fs.writeFileSync(archivo, Buffer.from(datos));
       pedazos.push({ archivo, inicio: meta.inicio, fin: meta.fin, audio: !!meta.audio });
+      ultimaSenal = Date.now();
+      if (intentos) anotar(`La captura volvió (intentos: ${intentos}).`);
+      olvidarCorte();
     } catch (e) { ultimoError = e.message; }
   }
-  // Se guardan los de los últimos N segundos (+ margen).
-  const corte = Date.now() - (cfg().segundos + 20) * 1000;
-  while (pedazos.length && pedazos[0].fin < corte) { try { fs.unlinkSync(pedazos[0].archivo); } catch {} pedazos.shift(); }
+  podar();
   const esperando = esperaPedazo; esperaPedazo = [];
   for (const ok of esperando) ok();
+}
+// Se guardan los de los últimos N segundos (+ margen).
+function podar() {
+  const limite = Date.now() - (cfg().segundos + 20) * 1000;
+  while (pedazos.length && pedazos[0].fin < limite) { try { fs.unlinkSync(pedazos[0].archivo); } catch {} pedazos.shift(); }
 }
 function cortarYEsperar() {
   return new Promise((ok) => {
@@ -395,7 +452,7 @@ async function guardar({ segundos, etiqueta, hasta } = {}) {
     await cortarYEsperar();
     const ahora = Date.now();
     const sel = elegirPedazos(pedazos, pedido, hasta, ahora);
-    if (!sel) throw new Error('Todavía no hay nada grabado: el buffer recién arrancó.');
+    if (!sel) throw new Error(corte ? 'Se cortó la captura de pantalla y la estoy reiniciando: probá en unos segundos.' : 'Todavía no hay nada grabado: el buffer recién arrancó.');
     const { elegidos, total, desde, largo } = sel;
     const inicio = elegidos[0].inicio;
     const fin = elegidos[elegidos.length - 1].fin;
@@ -483,13 +540,14 @@ function recibirTrozo(meta, datos) {
 // Con modo, se pide elegir qué grabar (pantalla si hay varias, ventana o recuadro) y la grabación se hace aparte, a tamaño real.
 async function empezarGrabacion(modo) {
   if (!activa) throw new Error('Los clips no están activos en este modo.');
+  if (!modo && corte) throw new Error('Se cortó la captura de pantalla y la estoy reiniciando: probá en unos segundos.');
   if (grabacion) throw new Error('Ya estoy grabando.');
   const elegido = modo ? await elegirFuente(modo) : { clips: true };
   if (!elegido) return 'Listo, no grabo nada.';
   if (grabacion) throw new Error('Ya estoy grabando.');
   fs.mkdirSync(TEMPORAL, { recursive: true });
   const archivo = path.join(TEMPORAL, `grabacion-${Date.now()}.webm`);
-  grabacion = { archivo, inicio: Date.now(), pausado: false, audio: true, escritura: fs.createWriteStream(archivo), recorte: elegido.recorte || null, nombre: elegido.nombre || '' };
+  grabacion = { archivo, inicio: Date.now(), pausado: false, audio: true, escritura: fs.createWriteStream(archivo), aparte: !elegido.clips, recorte: elegido.recorte || null, nombre: elegido.nombre || '' };
   ordenar('grabar', elegido.clips ? {} : { aparte: true, fuenteId: elegido.fuenteId });
   return elegido.nombre ? `Grabando ${elegido.nombre}.` : 'Grabando.';
 }
@@ -1105,12 +1163,22 @@ async function enviarRecorte(archivo, { desde, hasta, edicion = {} } = {}, conta
 
 function estado() {
   return {
-    activo: cfg().activo, permitido: permitidoAhora(), enPausa: enPausaPorBloqueo, corriendo: activa, grabando: !!grabacion, pausado: !!(grabacion && grabacion.pausado),
+    activo: cfg().activo, permitido: permitidoAhora(), enPausa: enPausaPorBloqueo, corriendo: activa && !corte, grabando: !!grabacion, pausado: !!(grabacion && grabacion.pausado),
     segundos: pedazos.length ? Math.round((Date.now() - pedazos[0].inicio) / 1000) : 0, ultimo: ultimoClip ? path.basename(ultimoClip.archivo) : '',
-    error: ultimoError, captura: estadoVentana.captura || '', formato: estadoVentana.formato || '',
+    error: corte ? 'Se cortó la captura de pantalla: la estoy reiniciando.' : ultimoError, captura: estadoVentana.captura || '', formato: estadoVentana.formato || '',
   };
 }
-function recibirEstado(e) { estadoVentana = { ...estadoVentana, ...e }; }
+const tamanoDe = (captura) => String(captura || '').split('@')[0];
+function recibirEstado(e) {
+  // Si la captura volvió con otro tamaño (otro monitor), los pedazos de antes no se pueden unir con los nuevos.
+  if (e.captura && estadoVentana.captura && tamanoDe(e.captura) !== tamanoDe(estadoVentana.captura)) {
+    for (const p of pedazos) { try { fs.unlinkSync(p.archivo); } catch {} }
+    pedazos = [];
+  }
+  estadoVentana = { ...estadoVentana, ...e };
+  if (e.corte) capturaCortada(e.corte);
+  else if (e.activo && activa) corte = ''; // los intentos se olvidan recién con el primer pedazo: si vuelve a cortarse enseguida, espera más
+}
 const ultimo = () => ultimoClip;
 
 module.exports = {
@@ -1119,6 +1187,6 @@ module.exports = {
   matarFfmpeg, pausarPorBloqueo, listar, miniatura, cuadroDe, medidas, argumentosDeMontaje, validarMontaje, dentroDeCarpeta, enviarGuardado, renombrar, recortar, enviarRecorte,
   deshacerRecorte, terminarRecortesPendientes, enCarpeta, marcarFavorito, VELOCIDADES, transformar, vistaPrevia, TRANSFORMACIONES, SUFIJO_DESHACER,
   configurar, usarAtajos, sincronizar, apagar, guardar, guardarYAvisar, capturar, capturarYAvisar, capturaParaEnviar, ultimaDeCaptura, marcarPedidoDeVoz, olvidarPedido, finDelPedido, elegirPedazos, silenciarJarvis, jarvisHabla, mudosEnLinea, argumentosDeUnion, _reiniciarJarvis: () => { intervalosJarvis = []; jarvisDesde = 0; }, prepararParaEnviar, empezarGrabacion, cancelarGrabacion, pausarGrabacion, terminarGrabacion,
-  recibirPedazo, recibirTrozo, finDeTrozos, recibirEstado, estado, ultimo, registrarAtajo, permitidoAhora,
-  _pruebas: { partesQueQuedan, argumentosDeEdicion, largoEditado, argumentosDeTransformar, infoDe, filtroDeRecorte, filtrosDeFormato, recorteValido, argumentosDeRecorte, nombreSeguro, argumentosDeUnion, elegirJuego, nombreDeJuego, lineaAMuestra, nombreDeArchivo, destinoDe, limpiarNombre, correr, duracionDe, recibirPedazo, setActiva: (v) => { activa = v; }, setMuestras: (m) => { muestras = m; }, setOrdenar: (f) => { ordenar = f; }, pedazos: () => pedazos },
+  recibirPedazo, recibirTrozo, finDeTrozos, recibirEstado, capturaCortada, estado, ultimo, registrarAtajo, permitidoAhora,
+  _pruebas: { partesQueQuedan, argumentosDeEdicion, largoEditado, argumentosDeTransformar, infoDe, filtroDeRecorte, filtrosDeFormato, recorteValido, argumentosDeRecorte, nombreSeguro, argumentosDeUnion, elegirJuego, nombreDeJuego, lineaAMuestra, nombreDeArchivo, destinoDe, limpiarNombre, correr, duracionDe, recibirPedazo, revisarCaptura, setActiva: (v) => { activa = v; }, setMuestras: (m) => { muestras = m; }, setOrdenar: (f) => { ordenar = f; }, pedazos: () => pedazos },
 };

@@ -1759,6 +1759,23 @@ prueba('los modos eligen qué se muestra al pasar el mouse, y los clips solo cor
   assert.deepStrictEqual(paso('guardá el último minuto'), { tipo: 'clip', accion: 'guardar', segundos: 60 });
   assert.deepStrictEqual(paso('guardá el último minuto y medio'), { tipo: 'clip', accion: 'guardar', segundos: 90 });
   assert.deepStrictEqual(paso('clipeá'), { tipo: 'clip', accion: 'guardar' });
+  // Minutos con segundos, y la duración dicha después del nombre.
+  const mandar = (segundos, contacto = 'Nico') => ({ tipo: 'clip', accion: 'enviar', contacto, segundos });
+  assert.deepStrictEqual(paso('Che Jarvis, mandale el clip de un minuto treinta a Nico.'), mandar(90));
+  assert.deepStrictEqual(paso('mandale un clip de un minuto y treinta segundos a Nico'), mandar(90));
+  assert.deepStrictEqual(paso('mandale un clip de un minuto y medio a Nico'), mandar(90));
+  assert.deepStrictEqual(paso('mandale un clip de un minuto cuarenta y cinco a Nico'), mandar(105));
+  assert.deepStrictEqual(paso('mandale un clip de un minuto a Nico'), mandar(60));
+  assert.deepStrictEqual(paso('mandale un clip de medio minuto a Nico'), mandar(30));
+  assert.deepStrictEqual(paso('Enviar un clip a Nico de dos minutos.'), mandar(120));
+  assert.deepStrictEqual(paso('Enviarle un clip a Nico de treinta segundos.'), mandar(30));
+  assert.deepStrictEqual(paso('mandale un clip a Nico de los últimos 30 segundos'), mandar(30));
+  assert.deepStrictEqual(paso('mandale un clip a Nico del último minuto'), mandar(60));
+  assert.deepStrictEqual(paso('mandale un clip a Juan de Dios de un minuto quince'), mandar(75, 'Juan de Dios'));
+  assert.deepStrictEqual(paso('mandale un clip a Juan de Dios'), { tipo: 'clip', accion: 'enviar', contacto: 'Juan de Dios' });
+  assert.deepStrictEqual(paso('guardá un clip de dos minutos quince'), { tipo: 'clip', accion: 'guardar', segundos: 135 });
+  assert.deepStrictEqual(paso('grabar clip de cuarenta segundos'), { tipo: 'clip', accion: 'guardar', segundos: 40 });
+  assert.deepStrictEqual(paso('grabar la pantalla'), { tipo: 'clip', accion: 'grabar' });
   assert.deepStrictEqual(paso('enviá el último minuto a Tomi'), { tipo: 'clip', accion: 'enviar', contacto: 'Tomi', segundos: 60 });
   assert.deepStrictEqual(paso('mandale a Tomi el último clip'), { tipo: 'clip', accion: 'enviar', contacto: 'Tomi', ultimo: true }, 'solo "el último clip" manda el ya guardado');
   assert.deepStrictEqual(paso('enviale el clip a Tomi'), { tipo: 'clip', accion: 'enviar', contacto: 'Tomi' }, '"el clip" arma uno nuevo');
@@ -2003,6 +2020,67 @@ prueba('"abrí Valheim": si el modelo lo pide como programa y no está en el men
   } finally {
     Object.defineProperty(process, 'platform', plataforma);
     delete process.env.JARVIS_STEAM; if (original) require.cache[ruta] = original; else delete require.cache[ruta]; fs.rmSync(steam, { recursive: true, force: true });
+  }
+});
+
+prueba('clips: si la captura se corta, lo dice, lo anota y vuelve sola sin perder lo grabado', async () => {
+  const clips = require('../src/main/clips');
+  const t = clips._pruebas;
+  const antes = config.leerConfig();
+  const ffmpegAntes = process.env.JARVIS_FFMPEG;
+  process.env.JARVIS_FFMPEG = 'ffmpeg';
+  const ordenes = []; const registro = []; const avisos = [];
+  const esperar = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  const inicios = () => ordenes.filter((o) => o === 'iniciar').length;
+  const mandarPedazo = () => { const fin = Date.now(); clips.recibirPedazo({ inicio: fin - 6000, fin, audio: true }, new Uint8Array(2000).buffer); };
+  try {
+    config.guardarConfig({ ...antes, modo: 'juego', modos: [{ id: 'normal', nombre: 'Normal' }, { id: 'juego', nombre: 'Juego', panel: { clips: true } }], clips: { ...antes.clips, activo: true, segundos: 90 } });
+    clips.configurar({
+      abrirVentana: async () => {}, anotar: (x) => registro.push(x), avisar: (x) => avisos.push(x),
+      ordenar: (orden) => { ordenes.push(orden); if (orden === 'girar') clips.recibirPedazo({ vacio: true, inicio: Date.now(), fin: Date.now() }); },
+    });
+    await clips.sincronizar();
+    clips.recibirEstado({ captura: '1280x720@30' });
+    clips.recibirEstado({ activo: true });
+    mandarPedazo();
+    assert.strictEqual(clips.estado().corriendo, true);
+
+    clips.recibirEstado({ activo: false, corte: 'Windows cortó la captura de pantalla' });
+    assert.strictEqual(clips.estado().corriendo, false, 'no dice que graba si no está grabando');
+    assert.match(clips.estado().error, /reiniciando/);
+    assert.strictEqual(registro.length, 1);
+    assert.match(registro[0], /Windows cortó/);
+    await esperar(1200);
+    assert.strictEqual(inicios(), 2, 'se volvió a encender sola');
+    clips.recibirEstado({ captura: '1280x720@30' });
+    clips.recibirEstado({ activo: true });
+    assert.strictEqual(clips.estado().corriendo, true);
+    assert.strictEqual(clips.estado().error, '');
+    assert.strictEqual(t.pedazos().length, 1, 'lo grabado antes del corte sigue');
+    mandarPedazo();
+    assert.match(registro[1], /volvió/);
+    clips.recibirEstado({ captura: '1024x768@30' });
+    assert.strictEqual(t.pedazos().length, 0, 'con otro tamaño de pantalla no se mezclan');
+
+    // Sin aviso de corte: si dejan de llegar pedazos, lo nota el vigía.
+    t.revisarCaptura();
+    assert.strictEqual(clips.estado().corriendo, true);
+    t.revisarCaptura(Date.now() + 31000);
+    assert.match(registro[2], /dejó de entregar video/);
+    await assert.rejects(() => clips.guardar({}), /Se cortó la captura/);
+
+    // Apagar los clips cancela el reinicio pendiente.
+    config.guardarConfig({ ...config.leerConfig(), clips: { ...config.leerConfig().clips, activo: false } });
+    await clips.sincronizar();
+    await esperar(1200);
+    assert.strictEqual(inicios(), 2, 'apagado no se reinicia');
+    assert.strictEqual(clips.estado().error, '');
+    assert.deepStrictEqual(avisos, [], 'si vuelve enseguida, no molesta');
+  } finally {
+    clips.apagar();
+    clips.configurar({ ordenar: () => {}, anotar: () => {}, avisar: () => {} });
+    if (ffmpegAntes === undefined) delete process.env.JARVIS_FFMPEG; else process.env.JARVIS_FFMPEG = ffmpegAntes;
+    config.guardarConfig(antes);
   }
 });
 
