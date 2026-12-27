@@ -609,7 +609,7 @@ function cuadroBaile(marca) {
 }
 
 function empezarBaile() {
-  if (baile.activo) return;
+  if (baile.activo || notch.dataset.grabando) return; // grabando, los ojos muestran eso
   Object.assign(baile, { activo: true, tempoFijado: false, ultimo: 0, fase: 0, compas: 0, medido: false, conf: 0, ultimoN: -1, energia: 0.25, objetivo: 0.25, pulso: 0, mov: 'respira', proxParpadeo: performance.now() + 1500, parpadeoT: -1, abrirT: -1, m: nuevosMuelles() });
   notch.classList.add('baila');
   baile.cuadro = requestAnimationFrame(cuadroBaile);
@@ -1143,10 +1143,23 @@ function pintarAcceso(e) {
 }
 $('acceso-cortar').addEventListener('click', async (ev) => { ev.stopPropagation(); try { await jarvis.pedir('acceso:cortar'); } catch {} });
 
+// ---------- Grabando a pedido (pantalla, ventana o recuadro) ----------
+// Los ojos se vuelven dos luces rojas de grabación para que no quede una grabación andando por error. La repetición
+// instantánea de los clips, que corre siempre de fondo, no cuenta.
+function pintarGrabando(e) {
+  const c = e.clips || {};
+  const antes = notch.dataset.grabando;
+  const ahora = c.grabando ? (c.pausado ? 'pausa' : 'si') : undefined;
+  if (ahora === antes) return;
+  if (ahora) { notch.dataset.grabando = ahora; pararBaile(); } else delete notch.dataset.grabando;
+  $('anuncio').textContent = ahora === 'si' ? 'Grabando' : ahora ? 'Grabación en pausa' : 'Terminó la grabación';
+}
+
 jarvis.escuchar('estado', (nuevo) => {
   const anterior = estado;
   estado = nuevo;
   pintarAcceso(nuevo);
+  pintarGrabando(nuevo);
   baile.estilo = (nuevo.musica && nuevo.musica.estilo) || '';
   pintarConexion(nuevo.conexion);
   if (typeof nuevo.pastillaX === 'number') pastillaX = nuevo.pastillaX;

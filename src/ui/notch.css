@@ -535,3 +535,13 @@ button.tile-info:hover { background: var(--tarjeta-encima); }
 #notch.baila[data-fase="reposo"] .ojo:first-child { clip-path: polygon(0 calc(var(--tapa, 0) * 100% + var(--tilt, 0) * 1px), 100% calc(var(--tapa, 0) * 100% - var(--tilt, 0) * 1px), 100% 100%, 0 100%); }
 #notch.baila[data-fase="reposo"] .ojo:last-child { clip-path: polygon(0 calc(var(--tapa, 0) * 100% - var(--tilt, 0) * 1px), 100% calc(var(--tapa, 0) * 100% + var(--tilt, 0) * 1px), 100% 100%, 0 100%); }
 @media (prefers-reduced-motion: reduce) { #notch[data-cara="sorprendido"] .ojos { animation: none; } }
+
+/* ---------- Grabando a pedido: los ojos son dos luces rojas redondas que laten; en pausa, dos aros quietos ----------
+   El rojo vale en todos los estados; la forma, cuando Jarvis no está haciendo otra cosa. Se ve entero aunque los ojos estén en transparente.
+   El id repetido es para ganarle a las caras y a los avisos. */
+#notch[data-grabando] .ojos { --ojo: #FF4D4D; --ojos-opacidad: 1; }
+#notch#notch[data-grabando][data-fase="reposo"] .ojos { animation: none; rotate: none; filter: none; }
+#notch#notch[data-grabando][data-fase="reposo"] .ojo { width: 17px; height: 17px; border-radius: 50%; clip-path: none; rotate: none; translate: none; animation: grabandoLuz 1.6s ease-in-out infinite; }
+#notch#notch[data-grabando="pausa"][data-fase="reposo"] .ojo { background: transparent; box-shadow: inset 0 0 0 3px var(--ojo); animation: none; }
+@keyframes grabandoLuz { 0%, 100% { box-shadow: 0 0 14px 2px color-mix(in srgb, var(--ojo) 75%, transparent); opacity: 1; } 50% { box-shadow: 0 0 4px color-mix(in srgb, var(--ojo) 40%, transparent); opacity: 0.55; } }
+@media (prefers-reduced-motion: reduce) { #notch#notch[data-grabando][data-fase="reposo"] .ojo { animation: none; } }

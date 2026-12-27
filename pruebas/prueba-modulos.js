@@ -2062,6 +2062,17 @@ prueba('clips: si la captura se corta, lo dice, lo anota y vuelve sola sin perde
     clips.recibirEstado({ captura: '1024x768@30' });
     assert.strictEqual(t.pedazos().length, 0, 'con otro tamaño de pantalla no se mezclan');
 
+    // La grabación a pedido avisa al empezar, pausar y terminar (los ojos lo muestran); los clips de fondo no cuentan.
+    const cambios = [];
+    clips.configurar({ alCambiarGrabacion: () => { const e = clips.estado(); cambios.push([e.grabando, e.pausado]); } });
+    assert.strictEqual(clips.estado().grabando, false);
+    await clips.empezarGrabacion();
+    clips.pausarGrabacion(true);
+    clips.pausarGrabacion(false);
+    clips.cancelarGrabacion();
+    clips.configurar({ alCambiarGrabacion: () => {} });
+    assert.deepStrictEqual(cambios, [[true, false], [true, true], [true, false], [false, false]]);
+
     // Sin aviso de corte: si dejan de llegar pedazos, lo nota el vigía.
     t.revisarCaptura();
     assert.strictEqual(clips.estado().corriendo, true);

@@ -699,7 +699,7 @@ async function elegirFuenteDeGrabacion(modo) {
   await new Promise((ok) => setTimeout(ok, 250));
   return { fuenteId: r.id, nombre: modo === 'ventana' ? `"${(elegido && elegido.nombre || 'la ventana').slice(0, 60)}"` : (elegido ? elegido.nombre.split(' · ')[0].toLowerCase() : 'la pantalla') };
 }
-clips.configurar({ abrirVentana: abrirVentanaClips, ordenar: ordenarClips, avisar: avisarClip, anotar: anotarCorteDeClips, elegirFuente: elegirFuenteDeGrabacion });
+clips.configurar({ abrirVentana: abrirVentanaClips, ordenar: ordenarClips, avisar: avisarClip, anotar: anotarCorteDeClips, alCambiarGrabacion: publicarEstado, elegirFuente: elegirFuenteDeGrabacion });
 clips.usarAtajos({
   poner: (atajo, fn) => { try { return globalShortcut.register(atajo, fn); } catch { return false; } },
   quitar: (atajo) => { try { globalShortcut.unregister(atajo); } catch {} },

@@ -21,6 +21,7 @@ let elegirFuente = async () => null; // (modo) → { fuenteId, recorte, nombre }
 let abrirVentana = async () => { throw new Error('Los clips no están listos.'); };
 let ordenar = () => {};
 let avisarUsuario = () => {};
+let alCambiarGrabacion = () => {}; // empezó, se pausó o terminó una grabación a pedido (los ojos del notch lo muestran)
 let anotar = () => {}; // deja un renglón en datos/errores.log
 let pedazos = []; // { archivo, inicio, fin, audio }
 let muestras = []; // { t, proceso, producto, titulo }: qué programa estaba al frente
@@ -40,6 +41,7 @@ function configurar(f) {
   if (f.elegirFuente) elegirFuente = f.elegirFuente;
   if (f.avisar) avisarUsuario = f.avisar;
   if (f.anotar) anotar = f.anotar;
+  if (f.alCambiarGrabacion) alCambiarGrabacion = f.alCambiarGrabacion;
 }
 const cfg = () => leerConfig().clips;
 const modoActual = () => { const c = leerConfig(); return (c.modos || []).find((m) => m.id === c.modo); };
@@ -549,6 +551,7 @@ async function empezarGrabacion(modo) {
   const archivo = path.join(TEMPORAL, `grabacion-${Date.now()}.webm`);
   grabacion = { archivo, inicio: Date.now(), pausado: false, audio: true, escritura: fs.createWriteStream(archivo), aparte: !elegido.clips, recorte: elegido.recorte || null, nombre: elegido.nombre || '' };
   ordenar('grabar', elegido.clips ? {} : { aparte: true, fuenteId: elegido.fuenteId });
+  alCambiarGrabacion();
   return elegido.nombre ? `Grabando ${elegido.nombre}.` : 'Grabando.';
 }
 // Si la captura propia no arrancó (o la ventana se cerró antes de empezar), se descarta lo que se había preparado.
@@ -556,6 +559,7 @@ function cancelarGrabacion() {
   const g = grabacion;
   if (!g) return;
   grabacion = null;
+  alCambiarGrabacion();
   try { g.escritura.end(); } catch {}
   setTimeout(() => { try { fs.unlinkSync(g.archivo); } catch {} }, 500);
 }
@@ -570,6 +574,7 @@ function pausarGrabacion(pausar) {
   if (!grabacion) throw new Error('No estoy grabando.');
   grabacion.pausado = pausar;
   ordenar(pausar ? 'pausar' : 'seguir', {});
+  alCambiarGrabacion();
   return pausar ? 'Grabación en pausa.' : 'Sigo grabando.';
 }
 async function terminarGrabacion() {
@@ -579,6 +584,7 @@ async function terminarGrabacion() {
   ordenar('parar', {});
   await cerro;
   grabacion = null;
+  alCambiarGrabacion();
   await new Promise((ok) => g.escritura.end(ok));
   const juego = elegirJuego(g.inicio, Date.now());
   const destino = destinoDe(juego, new Date());
