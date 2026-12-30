@@ -599,34 +599,53 @@ function finDeTrozos() { if (grabacion && grabacion.alCerrar) grabacion.alCerrar
 
 // ---------- Los clips ya guardados (para verlos y mandarlos desde Ajustes) ----------
 const esVideo = (n) => /\.(mp4|webm|mkv)$/i.test(n) && !/\.parte\./i.test(n);
-// Solo se toca lo que está dentro de la carpeta de clips (nada de rutas de afuera).
-function enCarpeta(archivo) { return path.resolve(String(archivo || '')).startsWith(path.resolve(cfg().carpeta) + path.sep); } // cualquier archivo (MP3, GIF)
-function dentroDeCarpeta(archivo) {
-  const raiz = path.resolve(cfg().carpeta);
+const esAudio = (n) => /\.(mp3|m4a|aac|ogg|opus|wav|flac)$/i.test(n) && !/\.parte\./i.test(n);
+const esMedio = (n) => esVideo(n) || esAudio(n);
+// Solo se toca lo que está dentro de la carpeta de clips o la de Descargas (que se puede poner en otro lado), más lo que la
+// persona eligió a mano con "Abrir otro archivo". Nada de otras rutas.
+const elegidosAMano = new Set();
+const carpetaDescargas = () => require('./descargas').carpetaBase();
+function enCarpeta(archivo) { // cualquier archivo (MP3, GIF)
   const real = path.resolve(String(archivo || ''));
-  return real.startsWith(raiz + path.sep) && esVideo(path.basename(real));
+  return elegidosAMano.has(real) || [cfg().carpeta, carpetaDescargas()].some((c) => real.startsWith(path.resolve(c) + path.sep));
 }
-function listar(limite = 30) {
+function dentroDeCarpeta(archivo) { return enCarpeta(archivo) && esMedio(path.basename(String(archivo))); }
+function abrirDeAfuera(archivo) {
+  const real = path.resolve(String(archivo || ''));
+  if (!esMedio(path.basename(real))) throw new Error('Ese tipo de archivo no se puede recortar acá.');
+  elegidosAMano.add(real);
+  return { archivo: real, nombre: path.basename(real), favorito: favoritos().has(real) };
+}
+// Lo que sale de un archivo elegido a mano (un recorte, otro nombre) queda al lado y también se puede tocar.
+function heredarPermiso(origen, nuevo) { if (elegidosAMano.has(path.resolve(origen))) elegidosAMano.add(path.resolve(nuevo)); return nuevo; }
+// Sin opciones: los videos de la carpeta de clips. Con todo: también las canciones y audios, y la carpeta de Descargas si está en otro lado.
+function listar(limite = 30, { todo = false } = {}) {
   const raiz = cfg().carpeta;
   const salida = [];
-  const mirar = (dir, nivel) => {
+  const vistos = new Set();
+  const descargas = path.resolve(carpetaDescargas());
+  const mirar = (dir, nivel, base = raiz, prefijo = '') => {
+    const enDescargas = `${path.resolve(dir)}${path.sep}`.startsWith(descargas + path.sep);
     let entradas = [];
     try { entradas = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
     for (const e of entradas) {
       const ruta = path.join(dir, e.name);
-      if (e.isDirectory()) { if (nivel < 2) mirar(ruta, nivel + 1); continue; }
-      if (!e.isFile() || !esVideo(e.name)) continue;
+      if (e.isDirectory()) { if (nivel < 2) mirar(ruta, nivel + 1, base, prefijo); continue; }
+      if (!e.isFile() || !(todo ? esMedio(e.name) : esVideo(e.name)) || vistos.has(path.resolve(ruta))) continue;
+      if (enDescargas && /\.(f\d+|temp)\.\w+$/i.test(e.name)) continue; // lo que yt-dlp todavía está armando
       try {
         const st = fs.statSync(ruta);
-        const juego = path.relative(raiz, dir);
-        salida.push({ archivo: ruta, nombre: e.name, juego: juego || '', bytes: st.size, fecha: st.mtimeMs });
+        const juego = path.join(prefijo, path.relative(base, dir));
+        vistos.add(path.resolve(ruta));
+        salida.push({ archivo: ruta, nombre: e.name, juego: juego === '.' ? '' : juego, bytes: st.size, fecha: st.mtimeMs, ...(esAudio(e.name) ? { audio: true } : {}), ...(prefijo ? { afuera: true } : {}) });
       } catch {}
     }
   };
   mirar(raiz, 0);
+  if (todo && !`${descargas}${path.sep}`.startsWith(path.resolve(raiz) + path.sep)) mirar(descargas, 0, descargas, 'Descargas');
   const fav = favoritos();
   for (const x of salida) x.favorito = fav.has(path.resolve(x.archivo));
-  if (!listar.rescatado) { listar.rescatado = true; const dirs = new Set(salida.map((x) => path.dirname(x.archivo))); dirs.add(raiz); for (const d of dirs) rescatarApartados(d); }
+  if (todo && !listar.rescatado) { listar.rescatado = true; const dirs = new Set(salida.map((x) => path.dirname(x.archivo))); dirs.add(raiz); for (const d of dirs) rescatarApartados(d); }
   return salida.sort((a, b) => b.fecha - a.fecha).slice(0, limite);
 }
 // ---------- Papelera con "Deshacer" ----------
@@ -636,7 +655,7 @@ const PLAZO_DESHACER = 10000;
 const apartados = new Map(); // id -> { archivo, apartado, reloj }
 const SUFIJO_BORRANDO = '.borrando';
 async function aLaPapelera(archivo, mandar, plazo = PLAZO_DESHACER) {
-  if (!dentroDeCarpeta(archivo)) throw new Error('Ese video no está en la carpeta de clips.');
+  if (!dentroDeCarpeta(archivo)) throw new Error('Ese archivo no está en la carpeta de clips.');
   soltarLecturas(archivo);
   const apartado = archivo + SUFIJO_BORRANDO;
   await conReintentos(() => fs.renameSync(archivo, apartado));
@@ -664,6 +683,7 @@ async function deshacerBorrado(id) {
   return `Listo, recuperé "${path.basename(a.archivo)}".`;
 }
 // Si Jarvis se cerró dentro del plazo, al abrir se termina lo que se había pedido (a la Papelera de Windows).
+const enCarpetaDeClips = (ruta) => path.resolve(ruta).startsWith(path.resolve(cfg().carpeta) + path.sep) || path.resolve(ruta) === path.resolve(cfg().carpeta);
 async function finalizarBorrados(mandar) {
   const hechos = [];
   const mirar = (dir, nivel) => {
@@ -672,10 +692,11 @@ async function finalizarBorrados(mandar) {
     for (const e of entradas) {
       const ruta = path.join(dir, e.name);
       if (e.isDirectory()) { if (nivel < 2) mirar(ruta, nivel + 1); continue; }
-      if (e.isFile() && e.name.endsWith(SUFIJO_BORRANDO) && esVideo(e.name.slice(0, -SUFIJO_BORRANDO.length))) hechos.push(ruta);
+      if (e.isFile() && e.name.endsWith(SUFIJO_BORRANDO) && esMedio(e.name.slice(0, -SUFIJO_BORRANDO.length))) hechos.push(ruta);
     }
   };
   mirar(cfg().carpeta, 0);
+  if (!enCarpetaDeClips(carpetaDescargas())) mirar(carpetaDescargas(), 0);
   for (const apartado of hechos) {
     const original = apartado.slice(0, -SUFIJO_BORRANDO.length);
     try { fs.renameSync(apartado, original); await mandar(original); } catch {}
@@ -687,7 +708,7 @@ async function finalizarBorrados(mandar) {
 const MINIATURAS = path.join(DATOS, 'clips-miniaturas');
 let colaMiniaturas = Promise.resolve();
 function miniatura(archivo) {
-  if (!dentroDeCarpeta(archivo)) return Promise.resolve('');
+  if (!dentroDeCarpeta(archivo) || esAudio(archivo)) return Promise.resolve('');
   const tarea = colaMiniaturas.then(async () => {
     let st;
     try { st = fs.statSync(archivo); } catch { return ''; }
@@ -713,10 +734,23 @@ async function cuadroDe(archivo, jpg, { video = true } = {}) {
   try { await correr(ruta, ['-y', '-hide_banner', ...(video ? ['-ss', '1'] : []), '-i', archivo, '-frames:v', '1', '-vf', filtro, '-q:v', '6', jpg], { espera: 30000 }); }
   catch (e) { if (!video) throw e; await correr(ruta, ['-y', '-hide_banner', '-i', archivo, '-frames:v', '1', '-vf', filtro, '-q:v', '6', jpg], { espera: 30000 }); } // videos de menos de 1 s
 }
-// Manda un clip ya guardado por WhatsApp (si pesa más de ~15 MB, antes arma una copia más liviana).
-async function enviarGuardado(archivo, contacto, enviarVideo) {
-  if (!dentroDeCarpeta(archivo)) throw new Error('Ese video no está en la carpeta de clips.');
+// La forma de onda de una canción (PNG transparente), para la línea de tiempo del editor.
+async function onda(archivo) {
+  if (!dentroDeCarpeta(archivo)) throw new Error('Ese archivo no está en la carpeta de clips.');
+  const st = fs.statSync(archivo);
+  const clave = require('crypto').createHash('sha1').update(`onda|${archivo}|${st.size}|${Math.round(st.mtimeMs)}`).digest('hex').slice(0, 16);
+  const png = path.join(MINIATURAS, `${clave}.png`);
+  if (!fs.existsSync(png)) {
+    fs.mkdirSync(MINIATURAS, { recursive: true });
+    await correr(await asegurarFfmpeg(), ['-y', '-hide_banner', '-i', archivo, '-filter_complex', '[0:a:0]aformat=channel_layouts=mono,showwavespic=s=1600x108:colors=0x8ab4f8:scale=sqrt[o]', '-map', '[o]', '-frames:v', '1', png]);
+  }
+  return `data:image/png;base64,${fs.readFileSync(png).toString('base64')}`;
+}
+// Manda un clip ya guardado por WhatsApp (si pesa más de ~15 MB, antes arma una copia más liviana). Las canciones van tal cual, como audio.
+async function enviarGuardado(archivo, contacto, enviarVideo, enviarArchivo) {
+  if (!dentroDeCarpeta(archivo)) throw new Error('Ese archivo no está en la carpeta de clips.');
   if (!contacto) throw new Error('Decime a quién se lo mando.');
+  if (esAudio(archivo)) return enviarArchivo(contacto, archivo, path.basename(archivo));
   const p = await prepararParaEnviar(archivo);
   try { return await enviarVideo(contacto, fs.readFileSync(p.archivo)); } finally { if (p.temporal) { try { fs.unlinkSync(p.archivo); } catch {} } }
 }
@@ -727,7 +761,7 @@ const RESERVADOS = /^(con|prn|aux|nul|com\d|lpt\d)$/i;
 function nombreSeguro(texto) { return String(texto || '').replace(NOMBRE_INVALIDO, ' ').replace(/\s+/g, ' ').trim().replace(/[. ]+$/, '').slice(0, 120); }
 // Renombra un clip (el nombre se escribe sin la extensión; no pisa a otro y solo toca archivos de la carpeta de clips).
 function renombrar(archivo, nuevo) {
-  if (!dentroDeCarpeta(archivo)) throw new Error('Ese video no está en la carpeta de clips.');
+  if (!dentroDeCarpeta(archivo)) throw new Error('Ese archivo no está en la carpeta de clips.');
   const ext = path.extname(archivo);
   const base = nombreSeguro(String(nuevo || '').replace(new RegExp(`${ext.replace('.', '\\.')}$`, 'i'), '')).replace(/\.parte$/i, '');
   if (!base) throw new Error('Escribí un nombre para el clip.');
@@ -742,14 +776,14 @@ function renombrar(archivo, nuevo) {
   }
   if (ultimoClip && ultimoClip.archivo === archivo) ultimoClip.archivo = destino;
   moverFavorito(archivo, destino);
-  return destino;
+  return heredarPermiso(archivo, destino);
 }
-function nombreLibre(dir, base, sufijo) {
+function nombreLibre(dir, base, sufijo, ext = '.mp4') {
   for (let n = 1; n < 100; n++) {
-    const c = path.join(dir, `${base} (${sufijo}${n > 1 ? ` ${n}` : ''}).mp4`);
+    const c = path.join(dir, `${base} (${sufijo}${n > 1 ? ` ${n}` : ''})${ext}`);
     if (!fs.existsSync(c)) return c;
   }
-  return path.join(dir, `${base} (${sufijo} ${Date.now()}).mp4`);
+  return path.join(dir, `${base} (${sufijo} ${Date.now()})${ext}`);
 }
 function tramo(desde, hasta) {
   const d = Number(desde); const h = Number(hasta);
@@ -831,6 +865,7 @@ function validarMontaje(ed, principal) {
   if (!tramos.length) throw new Error('El clip quedó sin pedazos: dejá al menos uno.');
   for (const x of tramos) {
     if (!dentroDeCarpeta(x.fuente) || !fs.existsSync(x.fuente)) throw new Error('Uno de los pedazos es de un clip que ya no está en la carpeta.');
+    if (esAudio(x.fuente) !== esAudio(principal)) throw new Error('No se pueden mezclar pedazos de videos y de canciones.');
     if (!(x.hasta - x.desde >= 0.2)) throw new Error('Hay un pedazo demasiado corto (menos de 0,2 s).');
   }
   const capas = (ed.capas || []).slice(0, 20).map((c) => {
@@ -877,7 +912,7 @@ function argumentosDeMontaje({ tramos, capas, infos, ed, pngs }, cod, salida) {
 }
 // Medidas del clip (para dibujar textos y recuadros del tamaño justo).
 async function medidas(archivo) {
-  if (!dentroDeCarpeta(archivo)) throw new Error('Ese video no está en la carpeta de clips.');
+  if (!dentroDeCarpeta(archivo)) throw new Error('Ese archivo no está en la carpeta de clips.');
   const i = await infoDe(await asegurarFfmpeg(), archivo);
   return { ancho: i.ancho, alto: i.alto, fps: i.fps, duracion: i.duracion, audio: i.audio };
 }
@@ -901,11 +936,58 @@ async function argsPara(ruta, archivo, t, ed) {
   return { largo: largoEditado(t.desde, t.desde + t.largo, ed), hacer: (cod, salida) => argumentosDeEdicion(archivo, t.desde, t.desde + t.largo, ed, info.audio, cod, salida) };
 }
 
+// ---------- Canciones y audios ----------
+// Un recorte simple copia el sonido tal cual (sin volver a comprimir: misma calidad, con título y tapa). Con pedazos, velocidad
+// o fundido, o en los formatos que no se dejan copiar bien, se vuelve a codificar en el mismo formato y con calidad alta.
+const CODEC_AUDIO = {
+  '.mp3': ['-c:a', 'libmp3lame', '-q:a', '0'], '.m4a': ['-c:a', 'aac', '-b:a', '256k', '-movflags', '+faststart'], '.aac': ['-c:a', 'aac', '-b:a', '256k'],
+  '.ogg': ['-c:a', 'libvorbis', '-q:a', '7'], '.opus': ['-c:a', 'libopus', '-b:a', '160k'], '.flac': ['-c:a', 'flac'], '.wav': ['-c:a', 'pcm_s16le'],
+};
+const COPIABLES = ['.mp3', '.m4a', '.aac', '.wav'];
+const CON_TAPA = ['.mp3', '.m4a'];
+function argumentosDeAudio(tramos, infos, ed, ext, salida) {
+  const hz = ext === '.opus' ? 48000 : ([44100, 48000, 96000].includes(infos[0].hz) && ext !== '.mp3' ? infos[0].hz : Math.min(48000, infos[0].hz || 44100));
+  const f = tramos.map((x, i) => {
+    const dSal = ((x.hasta - x.desde) / x.velocidad).toFixed(3);
+    return `[${i}:a:0]asetpts=PTS-STARTPTS,aresample=${hz},aformat=channel_layouts=stereo${x.velocidad !== 1 ? `,atempo=${x.velocidad}` : ''}${x.mudo ? ',volume=0' : ''},apad,atrim=duration=${dSal}[a${i}]`;
+  });
+  f.push(`${tramos.map((_, i) => `[a${i}]`).join('')}concat=n=${tramos.length}:v=0:a=1[ac]`);
+  const total = largoDeTramos(tramos);
+  const fade = ed.fundido && total > 1.5 ? Math.min(2, total / 6) : 0;
+  f.push(`[ac]${fade ? `afade=t=in:st=0:d=${fade.toFixed(2)},afade=t=out:st=${(total - fade).toFixed(2)}:d=${fade.toFixed(2)}` : 'anull'}[a]`);
+  return ['-y', '-hide_banner', ...tramos.flatMap((x) => ['-ss', x.desde.toFixed(3), '-t', (x.hasta - x.desde).toFixed(3), '-i', x.fuente]),
+    '-filter_complex', f.join(';'), '-map', '[a]', ...(CON_TAPA.includes(ext) ? ['-map', '0:v?', '-c:v', 'copy', '-disposition:v', 'attached_pic'] : []), '-map_metadata', '0', ...CODEC_AUDIO[ext], salida];
+}
+async function recortarAudio(ruta, archivo, t, ed, destino) {
+  const ext = path.extname(archivo).toLowerCase();
+  const conPedazos = Array.isArray(ed.tramos);
+  const velocidad = VELOCIDADES.includes(Number(ed.velocidad)) ? Number(ed.velocidad) : 1;
+  const tramos = conPedazos ? validarMontaje({ tramos: ed.tramos }, archivo).tramos : partesQueQuedan(t.desde, t.desde + t.largo, ed.quitar).map(([desde, hasta]) => ({ fuente: archivo, desde, hasta, velocidad, mudo: false }));
+  if (!tramos.length) throw new Error('Sacaste toda la canción: dejá algún pedazo.');
+  const largo = largoDeTramos(tramos);
+  const parte = `${destino.slice(0, -path.extname(destino).length)}.parte${ext}`;
+  const recodificar = async () => { const infos = []; for (const x of tramos) infos.push(await infoDe(ruta, x.fuente)); return argumentosDeAudio(tramos, infos, ed, ext, parte); };
+  const simple = tramos.length === 1 && tramos[0].fuente === archivo && tramos[0].velocidad === 1 && !tramos[0].mudo && !ed.fundido && COPIABLES.includes(ext);
+  const intentos = [
+    ...(simple ? [() => ['-y', '-hide_banner', '-ss', tramos[0].desde.toFixed(3), '-i', archivo, '-t', largo.toFixed(3), '-map', '0:a:0', ...(CON_TAPA.includes(ext) ? ['-map', '0:v?'] : []), '-c', 'copy', parte]] : []),
+    recodificar,
+  ];
+  for (let i = 0; i < intentos.length; i++) {
+    try {
+      await correr(ruta, await intentos[i](), { espera: (90 + largo) * 1000 });
+      if (!fs.existsSync(parte) || fs.statSync(parte).size < 500) throw new Error('El audio quedó vacío.');
+      fs.renameSync(parte, destino);
+      return largo;
+    } catch (e) { try { fs.unlinkSync(parte); } catch {} if (i === intentos.length - 1) throw e; }
+  }
+  return largo;
+}
+
 // Favoritos: se guardan por ruta dentro de la carpeta de clips (se actualizan al renombrar o reemplazar).
 const ARCHIVO_FAVORITOS = 'clips-favoritos.json';
 function favoritos() { const l = leerJSON(ARCHIVO_FAVORITOS, []); return new Set(Array.isArray(l) ? l : []); }
 function marcarFavorito(archivo, si) {
-  if (!dentroDeCarpeta(archivo)) throw new Error('Ese video no está en la carpeta de clips.');
+  if (!dentroDeCarpeta(archivo)) throw new Error('Ese archivo no está en la carpeta de clips.');
   const f = favoritos(); const k = path.resolve(archivo);
   if (si) f.add(k); else f.delete(k);
   guardarJSON(ARCHIVO_FAVORITOS, [...f]);
@@ -926,7 +1008,7 @@ async function conReintentos(fn, intentos = 12, espera = 250) {
 }
 // Guarda el trozo como clip nuevo ("<nombre> (recorte).mp4") o, con reemplazar, deja el recorte en lugar del original.
 async function recortar(archivo, { desde, hasta, reemplazar = false, mandar = null, plazo = 30000, edicion = {} } = {}) {
-  if (!dentroDeCarpeta(archivo)) throw new Error('Ese video no está en la carpeta de clips.');
+  if (!dentroDeCarpeta(archivo)) throw new Error('Ese archivo no está en la carpeta de clips.');
   if (recortando) throw new Error('Ya estoy recortando otro clip: esperá a que termine.');
   const t = tramo(desde, hasta);
   recortando = true;
@@ -934,11 +1016,18 @@ async function recortar(archivo, { desde, hasta, reemplazar = false, mandar = nu
     const ruta = await asegurarFfmpeg();
     const dir = path.dirname(archivo);
     const base = path.basename(archivo, path.extname(archivo));
-    const destino = nombreLibre(dir, base, reemplazar ? 'editando' : (['vertical', '9:16'].includes(edicion.formato) ? 'vertical' : 'recorte'));
-    const a = await argsPara(ruta, archivo, t, edicion || {});
-    try { await codificar(ruta, a.hacer, destino, a.largo); } finally { if (a.limpiar) a.limpiar(); }
+    const audio = esAudio(archivo);
+    const ext = audio ? path.extname(archivo) : '.mp4';
+    const destino = nombreLibre(dir, base, reemplazar ? 'editando' : (['vertical', '9:16'].includes(edicion.formato) ? 'vertical' : 'recorte'), ext);
+    if (audio) t.largo = await recortarAudio(ruta, archivo, t, edicion || {}, destino);
+    else {
+      const a = await argsPara(ruta, archivo, t, edicion || {});
+      try { await codificar(ruta, a.hacer, destino, a.largo); } finally { if (a.limpiar) a.limpiar(); }
+    }
+    heredarPermiso(archivo, destino);
+    if (!reemplazar && audio) return { archivo: destino, segundos: t.largo }; // una canción no pasa a ser "el último clip"
     if (!reemplazar) { ultimoClip = { archivo: destino, juego: (ultimoClip && ultimoClip.juego) || '', segundos: Math.round(t.largo) }; return { archivo: destino, segundos: t.largo }; } // "el último clip" pasa a ser el recorte
-    const final = path.join(dir, `${base}.mp4`);
+    const final = heredarPermiso(archivo, path.join(dir, `${base}${ext}`));
     // El original no se borra enseguida: queda apartado (oculto para la lista) para poder "Deshacer"; pasado el plazo va a la Papelera.
     const apartado = path.join(dir, `${base} (original)${path.extname(archivo)}${SUFIJO_DESHACER}`);
     try {
@@ -1033,7 +1122,8 @@ async function infoDe(ruta, archivo) {
   });
   const v = /Stream #\S+.*?Video: (\w+)[^\n]*?(\d{2,5})x(\d{2,5})/.exec(salida);
   const fps = /, (\d+(?:\.\d+)?) fps/.exec(salida);
-  return { duracion: duracionDe(salida), video: v ? v[1] : '', ancho: v ? +v[2] : 0, alto: v ? +v[3] : 0, fps: fps ? +fps[1] : 0, audio: /Stream #\S+.*?Audio:/.test(salida) };
+  const hz = /Audio:[^\n]*?(\d+) Hz/.exec(salida);
+  return { hz: hz ? +hz[1] : 0, duracion: duracionDe(salida), video: v ? v[1] : '', ancho: v ? +v[2] : 0, alto: v ? +v[3] : 0, fps: fps ? +fps[1] : 0, audio: /Stream #\S+.*?Audio:/.test(salida) };
 }
 const TRANSFORMACIONES = {
   editable: { sufijo: 'para editar', ext: '.mp4', titulo: 'Convertir para editar' },
@@ -1072,9 +1162,10 @@ function argumentosDeTransformar(tipo, origen, info, opciones, cod, salida) {
 }
 let transformando = null; // { archivo, tipo }
 async function transformar(archivo, tipo, opciones = {}, alAvanzar = () => {}) {
-  if (!dentroDeCarpeta(archivo)) throw new Error('Ese video no está en la carpeta de clips.');
+  if (!dentroDeCarpeta(archivo)) throw new Error('Ese archivo no está en la carpeta de clips.');
   const t = TRANSFORMACIONES[tipo];
   if (!t) throw new Error('No sé hacer eso con el video.');
+  if (esAudio(archivo) && tipo !== 'mp3') throw new Error('Eso es solo para videos.');
   if (transformando) throw new Error('Ya estoy convirtiendo otro video: esperá a que termine.');
   transformando = { archivo, tipo };
   try {
@@ -1115,6 +1206,7 @@ async function transformar(archivo, tipo, opciones = {}, alAvanzar = () => {}) {
       await conReintentos(() => fs.renameSync(destino, final));
       return { archivo: final, nombre: path.basename(final), bytes: fs.statSync(final).size, antes, esVideo: true, reemplazado: true };
     }
+    heredarPermiso(archivo, destino);
     return { archivo: destino, nombre: path.basename(destino), bytes: fs.statSync(destino).size, antes: fs.statSync(archivo).size, esVideo: esVideo(destino) };
   } finally { transformando = null; }
 }
@@ -1122,7 +1214,8 @@ async function transformar(archivo, tipo, opciones = {}, alAvanzar = () => {}) {
 // una copia liviana en H.264 en la carpeta temporal (se reusa mientras el clip no cambie). El recorte se hace igual sobre el original.
 const vistasEnCurso = new Map();
 async function vistaPrevia(archivo, alAvanzar = () => {}) {
-  if (!dentroDeCarpeta(archivo)) throw new Error('Ese video no está en la carpeta de clips.');
+  if (esAudio(archivo)) throw new Error('Es una canción: no tiene imagen.');
+  if (!dentroDeCarpeta(archivo)) throw new Error('Ese archivo no está en la carpeta de clips.');
   const st = fs.statSync(archivo);
   const clave = require('crypto').createHash('sha1').update(`${archivo}|${st.size}|${st.mtimeMs}`).digest('hex').slice(0, 16);
   fs.mkdirSync(TEMPORAL, { recursive: true });
@@ -1144,17 +1237,23 @@ async function vistaPrevia(archivo, alAvanzar = () => {}) {
 }
 
 // Manda solo el trozo elegido por WhatsApp, sin guardarlo en la carpeta.
-async function enviarRecorte(archivo, { desde, hasta, edicion = {} } = {}, contacto, enviarVideo) {
-  if (!dentroDeCarpeta(archivo)) throw new Error('Ese video no está en la carpeta de clips.');
+async function enviarRecorte(archivo, { desde, hasta, edicion = {} } = {}, contacto, enviarVideo, enviarArchivo) {
+  if (!dentroDeCarpeta(archivo)) throw new Error('Ese archivo no está en la carpeta de clips.');
   if (!contacto) throw new Error('Decime a quién se lo mando.');
   if (recortando) throw new Error('Ya estoy recortando otro clip: esperá a que termine.');
   const t = tramo(desde, hasta);
   recortando = true;
   const ruta = await asegurarFfmpeg().catch((e) => { recortando = false; throw e; });
   fs.mkdirSync(TEMPORAL, { recursive: true });
-  const tmp = path.join(TEMPORAL, `recorte-${Date.now()}.mp4`);
+  const audio = esAudio(archivo);
+  const tmp = path.join(TEMPORAL, `recorte-${Date.now()}${audio ? path.extname(archivo) : '.mp4'}`);
   let p = null;
   try {
+    if (audio) {
+      await recortarAudio(ruta, archivo, t, edicion || {}, tmp);
+      recortando = false;
+      return await enviarArchivo(contacto, tmp, path.basename(archivo));
+    }
     const a = await argsPara(ruta, archivo, t, edicion || {});
     try { await codificar(ruta, a.hacer, tmp, a.largo); } finally { if (a.limpiar) a.limpiar(); }
     recortando = false;
@@ -1190,7 +1289,7 @@ const ultimo = () => ultimoClip;
 module.exports = {
   asegurarFfmpeg, rutaFfmpeg, correrFfmpeg: correr, duracionDe,
   aLaPapelera, deshacerBorrado, finalizarBorrados, SUFIJO_BORRANDO,
-  matarFfmpeg, pausarPorBloqueo, listar, miniatura, cuadroDe, medidas, argumentosDeMontaje, validarMontaje, dentroDeCarpeta, enviarGuardado, renombrar, recortar, enviarRecorte,
+  matarFfmpeg, pausarPorBloqueo, listar, abrirDeAfuera, onda, esAudio, miniatura, cuadroDe, medidas, argumentosDeMontaje, validarMontaje, dentroDeCarpeta, enviarGuardado, renombrar, recortar, enviarRecorte,
   deshacerRecorte, terminarRecortesPendientes, enCarpeta, marcarFavorito, VELOCIDADES, transformar, vistaPrevia, TRANSFORMACIONES, SUFIJO_DESHACER,
   configurar, usarAtajos, sincronizar, apagar, guardar, guardarYAvisar, capturar, capturarYAvisar, capturaParaEnviar, ultimaDeCaptura, marcarPedidoDeVoz, olvidarPedido, finDelPedido, elegirPedazos, silenciarJarvis, jarvisHabla, mudosEnLinea, argumentosDeUnion, _reiniciarJarvis: () => { intervalosJarvis = []; jarvisDesde = 0; }, prepararParaEnviar, empezarGrabacion, cancelarGrabacion, pausarGrabacion, terminarGrabacion,
   recibirPedazo, recibirTrozo, finDeTrozos, recibirEstado, capturaCortada, estado, ultimo, registrarAtajo, permitidoAhora,

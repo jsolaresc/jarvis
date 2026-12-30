@@ -58,9 +58,9 @@ async function version() {
 }
 
 // ---------- Carpeta ----------
+const carpetaBase = () => String(cfg().carpeta || '').trim() || path.join(String(leerConfig().clips.carpeta || DATOS), 'Descargas'); // sin crearla
 function carpetaDestino() {
-  const c = cfg();
-  const base = String(c.carpeta || '').trim() || path.join(String(leerConfig().clips.carpeta || DATOS), 'Descargas');
+  const base = carpetaBase();
   fs.mkdirSync(base, { recursive: true });
   return base;
 }
@@ -343,4 +343,4 @@ async function actualizar() {
   return `Listo, yt-dlp pasó de ${antes || '?'} a ${nueva || 'la última'}${propia ? '' : ' (bajé la oficial a la carpeta de Jarvis y uso esa)'}.`;
 }
 
-module.exports = { configurar, iniciar, encolar, buscar, cancelar, estado, buscarYtdlp, version, bajarYtdlp, actualizar, revisarVersion, masNueva, carpetaDestino, dentroDeCarpeta, enlaceDeLoQueMira, enlaceDeTexto, explicar, argumentos, CALIDADES, _pruebas: { nombreDe } };
+module.exports = { configurar, iniciar, encolar, buscar, cancelar, estado, buscarYtdlp, version, bajarYtdlp, actualizar, revisarVersion, masNueva, carpetaBase, carpetaDestino, dentroDeCarpeta, enlaceDeLoQueMira, enlaceDeTexto, explicar, argumentos, CALIDADES, _pruebas: { nombreDe } };

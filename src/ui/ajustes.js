@@ -674,6 +674,7 @@ let notasVozLista = null; // { carpeta, notas } (se pide al entrar a Notas de vo
 const notaVozGrabando = { activa: false, desde: 0 };
 // ---------- Descargas (yt-dlp) ----------
 let descargasEstado = null;
+let descargaActiva = false; // al terminar una, la lista de Clips se vuelve a leer
 const descargasUI = { enlace: '', actualizando: '', bajando: false };
 async function cargarDescargas() {
   try { descargasEstado = await pedir('descargas:estado'); } catch (e) { descargasEstado = descargasEstado || { activa: null, enCola: [], historial: [], carpeta: '', ytdlp: null, version: null }; }
@@ -895,6 +896,7 @@ function pedirMiniaturas(lista) {
   for (const x of lista) {
     if (miniaturas.has(x.archivo)) continue;
     miniaturas.set(x.archivo, '');
+    if (x.audio) continue;
     pedir('clips:miniatura', x.archivo).then((url) => {
       miniaturas.set(x.archivo, url || '');
       const img = [...document.querySelectorAll('img.miniatura')].find((i) => i.dataset.archivo === x.archivo);
@@ -910,9 +912,15 @@ async function cargarClips() {
 // ---------- Editor de clips: renombrar y recortar ----------
 let clipEditor = null; // { archivo, base, ext, nodo } mientras se edita un clip (la pantalla no se repinta para no cortar el video)
 const tiempoTexto = (s) => { s = Math.max(0, Number(s) || 0); const m = Math.floor(s / 60); const r = s - m * 60; return `${m}:${r < 10 ? '0' : ''}${r.toFixed(1)}`; };
+const esCancion = (n) => /\.(mp3|m4a|aac|ogg|opus|wav|flac)$/i.test(n || '');
+const videosGuardados = () => (clipsGuardados || []).filter((x) => !x.audio && !x.afuera); // los de la carpeta de clips (Inicio y Almacenamiento)
+// Una canción o un video que no está ni en Clips ni en Descargas.
+async function abrirOtroArchivo() {
+  try { const x = await pedir('clips:elegirArchivo'); if (x) abrirEditor(x); } catch (er) { avisarGuardado(er.message); }
+}
 function abrirEditor(x) {
   const m = /^(.*?)(\.[^.]+)?$/.exec(x.nombre);
-  clipEditor = { archivo: x.archivo, base: m[1], ext: m[2] || '.mp4', nodo: null, favorito: !!x.favorito };
+  clipEditor = { archivo: x.archivo, base: m[1], ext: m[2] || '.mp4', nodo: null, favorito: !!x.favorito, audio: esCancion(x.nombre) };
   pintar(true);
 }
 function cerrarEditor() { if (document.body.classList.contains('con-cine')) { document.body.classList.remove('con-cine'); pedir('ventana:pantallaCompleta', false).catch(() => {}); } clipEditor = null; pintar(true); cargarClips(); }
@@ -931,7 +939,9 @@ function editorDeClip() {
   let fuente = ed.archivo;
   const mensaje = h('div', { class: 'nota', style: 'min-height:20px' });
   const decir = (texto, clase = '') => { mensaje.className = `nota ${clase}`; mensaje.textContent = texto; };
-  const video = h('video', { class: 'editor-video', controls: true, preload: 'metadata', controlsList: 'nofullscreen', disablePictureInPicture: true });
+  // Con una canción el editor es el mismo, sin lo que es de imagen (formato, textos, pantalla completa) y con la forma de onda en la línea.
+  const video = ed.audio ? h('audio', { class: 'editor-audio', controls: true, preload: 'metadata' })
+    : h('video', { class: 'editor-video', controls: true, preload: 'metadata', controlsList: 'nofullscreen', disablePictureInPicture: true });
   const nombre = h('input', { type: 'text', value: ed.base, 'aria-label': 'Nombre del clip', style: 'flex:1;min-width:160px' });
   const nDesde = h('input', { type: 'number', min: 0, step: 0.1, class: 'seg', 'aria-label': 'Inicio (segundos)' });
   const nHasta = h('input', { type: 'number', min: 0, step: 0.1, class: 'seg', 'aria-label': 'Fin (segundos)' });
@@ -954,7 +964,7 @@ function editorDeClip() {
     if (document.activeElement !== nDesde) nDesde.value = T.desde.toFixed(1);
     if (document.activeElement !== nHasta) nHasta.value = T.hasta.toFixed(1);
     const largo = T.hasta - T.desde;
-    resumen.textContent = !T.dur ? '' : E.tramos.length > 1 ? `Pedazo ${E.sel + 1} de ${E.tramos.length}: ${tiempoTexto(T.desde)} → ${tiempoTexto(T.hasta)} · el clip editado dura ${tiempoTexto(largoTotal())}` : `Se queda con ${tiempoTexto(largo)} de ${tiempoTexto(T.dur)} (${tiempoTexto(T.desde)} → ${tiempoTexto(T.hasta)})`;
+    resumen.textContent = !T.dur ? '' : E.tramos.length > 1 ? `Pedazo ${E.sel + 1} de ${E.tramos.length}: ${tiempoTexto(T.desde)} → ${tiempoTexto(T.hasta)} · ${ed.audio ? 'editada' : 'el clip editado'} dura ${tiempoTexto(largoTotal())}` : `Se queda con ${tiempoTexto(largo)} de ${tiempoTexto(T.dur)} (${tiempoTexto(T.desde)} → ${tiempoTexto(T.hasta)})`;
     manijaDesde.style.left = pct(T.desde); manijaHasta.style.left = pct(T.hasta);
     manijaDesde.setAttribute('aria-valuenow', T.desde.toFixed(1)); manijaHasta.setAttribute('aria-valuenow', T.hasta.toFixed(1));
     sombraIzq.style.left = '0'; sombraIzq.style.width = pct(T.desde);
@@ -1003,6 +1013,11 @@ function editorDeClip() {
   const armarLinea = (url, dur) => {
     marcas.replaceChildren(...[0, 0.25, 0.5, 0.75, 1].map((f) => h('span', { style: `left:${f * 100}%` }, tiempoTexto(dur * f).replace(/\.\d$/, ''))));
     cuadros.replaceChildren();
+    if (ed.audio) {
+      const de = fuente;
+      pedir('clips:onda', de).then((src) => { if (de === fuente) cuadros.replaceChildren(h('img', { class: 'lt-onda', alt: '', src })); }).catch(() => {});
+      return;
+    }
     const N = 12;
     oculto = h('video', { muted: true, preload: 'auto', src: url });
     const lienzos = Array.from({ length: N }, () => { const c = h('canvas', { width: 96, height: 54 }); cuadros.append(c); return c; });
@@ -1053,6 +1068,7 @@ function editorDeClip() {
   const NO_LEE = 'Este clip tiene un formato que el visor de Jarvis no lee (pasa con los HEVC de la app de NVIDIA). Preparo una vista previa…';
   video.addEventListener('error', () => {
     if (!video.getAttribute('src')) return;
+    if (ed.audio) { decir('Esta canción no se puede escuchar acá. Probá con "Abrir en el reproductor" (en ⋯).', 'mal'); return; }
     if (probóVista) { decir('Este video no se puede reproducir acá. Probá con "Abrir en el reproductor" (en ⋯).', 'mal'); return; }
     usarVistaPrevia(NO_LEE);
   });
@@ -1101,8 +1117,8 @@ function editorDeClip() {
   const todos = [];
   const ocupado = (si) => { todos.forEach((x) => { x.disabled = si; }); if (!si) estadoGuardar(); };
   const acciones = (nombreBoton, clase, hacer) => { const b = boton(nombreBoton, async () => { ocupado(true); try { await hacer(b); } catch (er) { decir(er.message, 'mal'); barra.hidden = true; } ocupado(false); }, clase); todos.push(b); return b; };
-  const aVer = acciones('▶ Ver cómo queda', 'chico', async () => { if (E.tramos.length) await reproducirPedazo(0); });
-  const aCortar = h('button', { type: 'button', class: 'boton chico', title: 'Partir el pedazo donde está el video (tecla S)', onclick: () => cortarAca() }, '✂ Cortar acá');
+  const aVer = acciones(ed.audio ? '▶ Escuchar cómo queda' : '▶ Ver cómo queda', 'chico', async () => { if (E.tramos.length) await reproducirPedazo(0); });
+  const aCortar = h('button', { type: 'button', class: 'boton chico', title: `Partir el pedazo donde está ${ed.audio ? 'sonando' : 'el video'} (tecla S)`, onclick: () => cortarAca() }, '✂ Cortar acá');
   const acaDesde = boton('Acá', () => { T.desde = Math.min(video.currentTime, T.hasta - MIN); refrescar(); }, 'chico');
   const acaHasta = boton('Acá', () => { T.hasta = Math.max(video.currentTime, T.desde + MIN); refrescar(); }, 'chico');
   // Guardar = el recorte queda en lugar del original (con "Deshacer" un rato). La otra opción, en la flechita: guardar una copia.
@@ -1115,7 +1131,7 @@ function editorDeClip() {
     const antes = ed.archivo;
     ed.archivo = r.archivo; ed.base = r.archivo.split(/[\\/]/).pop().replace(/\.[^.]+$/, ''); nombre.value = ed.base;
     T.dur = 0; Object.assign(E, nuevaEdicion()); deshechos.length = 0; capaSel = -1; fuente = ed.archivo; pintarEdicion(); await cargar(false);
-    decir('Guardado: el clip quedó recortado.', 'bien'); cargarClips();
+    decir(`Guardado: ${ed.audio ? 'la canción' : 'el clip'} quedó ${ed.audio ? 'recortada' : 'recortado'}.`, 'bien'); cargarClips();
     avisarConAccion('Guardé el recorte en lugar del original.', 'Deshacer', async () => {
       await soltarVideos();
       const d = await pedir('clips:deshacerRecorte', r.deshacer);
@@ -1132,10 +1148,10 @@ function editorDeClip() {
   };
   const guardarB = acciones('Guardar', 'principal', guardarRecorte);
   const guardarCaja = botonDividido(guardarB, [
-    { texto: 'Guardar una copia', detalle: 'El recorte queda como clip nuevo y el original sigue igual', hacer: () => guardarB.disabled || ocuparY(guardarCopia) },
+    { texto: 'Guardar una copia', detalle: 'El recorte queda como archivo nuevo y el original sigue igual', hacer: () => guardarB.disabled || ocuparY(guardarCopia) },
   ], 'Más formas de guardar');
   const ocuparY = async (fn) => { ocupado(true); try { await fn(); } catch (er) { decir(er.message, 'mal'); barra.hidden = true; } ocupado(false); };
-  const estadoGuardar = () => { const r = recortado(); guardarB.disabled = !r; guardarCaja.querySelector('.dividido-flecha').disabled = !r; guardarB.title = r ? 'Reemplaza el clip por el recorte (podés deshacerlo)' : 'Elegí un recorte con las manijas para guardar'; };
+  const estadoGuardar = () => { const r = recortado(); guardarB.disabled = !r; guardarCaja.querySelector('.dividido-flecha').disabled = !r; guardarB.title = r ? 'Reemplaza el original por el recorte (podés deshacerlo)' : 'Elegí un recorte con las manijas para guardar'; };
   const refrescarViejo = refrescar;
   refrescar = () => { refrescarViejo(); estadoGuardar(); enviar.textContent = recortado() ? 'Enviar el recorte' : 'Enviar'; };
   const destino = h('input', { type: 'text', value: c.enviarA || '', placeholder: 'Contacto o grupo', list: 'contactos-clips', 'aria-label': 'A quién se lo mando por WhatsApp', style: 'width:170px', oninput: (e) => { c.enviarA = e.target.value; guardar(); } });
@@ -1398,13 +1414,14 @@ function editorDeClip() {
   // Cortar el pedazo elegido donde está el video: quedan dos (y se puede borrar o mover cada uno).
   const cortarAca = () => {
     const x = E.tramos[E.sel]; const t = video.currentTime;
-    if (!x || x.fuente !== fuente || t <= x.desde + 0.2 || t >= x.hasta - 0.2) { decir('Poné el video adentro del pedazo elegido (lejos de las puntas) y cortá ahí.', 'mal'); return; }
+    if (!x || x.fuente !== fuente || t <= x.desde + 0.2 || t >= x.hasta - 0.2) { decir(`Poné ${ed.audio ? 'la canción' : 'el video'} adentro del pedazo elegido (lejos de las puntas) y cortá ahí.`, 'mal'); return; }
     guardarPaso();
     ordenar(() => { E.tramos.splice(E.sel, 1, { ...x, hasta: t }, { ...x, desde: t }); E.sel += 1; });
     decir(`Cortado en ${tiempoTexto(t)}. Elegí un pedazo abajo para borrarlo, moverlo, repetirlo o cambiarle la velocidad (Ctrl+Z deshace).`, 'bien');
   };
   const copiar = () => { portapapelesClip = { ...E.tramos[E.sel] }; decir(`Copiado ${E.tramos.length > 1 ? `el pedazo ${E.sel + 1}` : 'el pedazo'} (${tiempoTexto(E.tramos[E.sel].hasta - E.tramos[E.sel].desde)}). Pegalo acá o en otro clip (Ctrl+V).`, 'bien'); pintarEdicion(); };
-  const pegar = () => { if (!portapapelesClip) return; ordenar(() => { E.tramos.splice(E.sel + 1, 0, { ...portapapelesClip }); E.sel += 1; }); elegirPedazo(E.sel); };
+  const sePuedePegar = () => portapapelesClip && esCancion(portapapelesClip.fuente) === ed.audio; // canciones con canciones, videos con videos
+  const pegar = () => { if (!sePuedePegar()) return; ordenar(() => { E.tramos.splice(E.sel + 1, 0, { ...portapapelesClip }); E.sel += 1; }); elegirPedazo(E.sel); };
   const sumarClip = (archivo) => {
     const x = (clipsGuardados || []).find((c) => c.archivo === archivo);
     if (!x) return;
@@ -1430,7 +1447,7 @@ function editorDeClip() {
     const nTextos = E.capas.filter((c) => c.tipo === 'texto').length; const nCuadros = E.capas.length - nTextos;
     const resumenEd = [varios ? `${E.tramos.length} pedazos` : '', E.tramos.some((y) => y.velocidad !== 1) ? 'velocidad' : '', E.tramos.some((y) => y.mudo) ? 'sin sonido' : '', E.formato !== 'original' ? (E.formato === 'libre' ? 'recortado' : E.formato) : '',
       nTextos ? `${nTextos} ${nTextos === 1 ? 'texto' : 'textos'}` : '', nCuadros ? `${nCuadros} ${nCuadros === 1 ? 'recuadro' : 'recuadros'}` : '', E.fundido ? 'fundido' : ''].filter(Boolean).join(' · ');
-    const otros = (clipsGuardados || []).filter((c) => c.archivo !== ed.archivo && /\.(mp4|webm|mkv|mov)$/i.test(c.archivo || c.nombre || '')).slice(0, 80);
+    const otros = (clipsGuardados || []).filter((c) => c.archivo !== ed.archivo && (ed.audio ? !!c.audio : /\.(mp4|webm|mkv|mov)$/i.test(c.archivo || c.nombre || ''))).slice(0, 80);
     const total = largoTotal();
     const sumarCapa = (c) => { guardarPaso(); E.capas.push({ desde: 0, hasta: total, ...c }); capaSel = E.capas.length - 1; refrescar(); pintarEdicion(); };
     const c = E.capas[capaSel];
@@ -1452,8 +1469,8 @@ function editorDeClip() {
         h('span', { style: 'flex:1' }),
         boton('Duplicar', cambio(() => { E.capas.push({ ...c, x: Math.min(0.9, c.x + 0.04), y: Math.min(0.9, c.y + 0.04) }); capaSel = E.capas.length - 1; }), 'chico'),
         boton('Quitar', cambio(() => { E.capas.splice(capaSel, 1); capaSel = -1; }), 'chico peligro'))) : null;
-    panelEdicion.replaceChildren(
-      h('summary', {}, h('b', {}, 'Edición'), h('span', { class: 'nota' }, resumenEd || 'cortar, velocidad, vertical, textos y recuadros'),
+    panelEdicion.replaceChildren(...[
+      h('summary', {}, h('b', {}, 'Edición'), h('span', { class: 'nota' }, resumenEd || (ed.audio ? 'cortar, velocidad y fundido' : 'cortar, velocidad, vertical, textos y recuadros')),
         h('span', { style: 'flex:1' }),
         deshechos.length ? h('button', { type: 'button', class: 'boton chico', title: 'Deshacer (Ctrl+Z)', onclick: (e) => { e.preventDefault(); deshacerEdicion(); } }, 'Deshacer') : null),
       // Pedazos
@@ -1461,13 +1478,13 @@ function editorDeClip() {
         h('div', { class: 'fila' },
           h('span', { class: 'et' }, varios ? `Pedazos (elegí uno para recortarlo, moverlo o cambiarle la velocidad)` : 'Pedazos'),
           h('span', { style: 'flex:1' }),
-          otros.length ? h('select', { class: 'chico', 'aria-label': 'Sumar otro clip al final', onchange: (e) => { const v = e.target.value; e.target.value = ''; if (v) sumarClip(v); } },
-            h('option', { value: '' }, '+ Sumar otro clip'), otros.map((y) => h('option', { value: y.archivo }, y.nombre || nombreDe(y.archivo)))) : null),
-        varios ? tiras : h('p', { class: 'nota' }, 'Todo el clip es un solo pedazo. Con "Cortar acá" (arriba, o la tecla S) lo partís donde está el video para sacar o repetir partes.'),
+          otros.length ? h('select', { class: 'chico', 'aria-label': ed.audio ? 'Sumar otra canción al final' : 'Sumar otro clip al final', onchange: (e) => { const v = e.target.value; e.target.value = ''; if (v) sumarClip(v); } },
+            h('option', { value: '' }, ed.audio ? '+ Sumar otra canción' : '+ Sumar otro clip'), otros.map((y) => h('option', { value: y.archivo }, y.nombre || nombreDe(y.archivo)))) : null),
+        varios ? tiras : h('p', { class: 'nota' }, ed.audio ? 'La canción es un solo pedazo. Con "Cortar acá" (arriba, o la tecla S) la partís donde está sonando para sacar o repetir partes.' : 'Todo el clip es un solo pedazo. Con "Cortar acá" (arriba, o la tecla S) lo partís donde está el video para sacar o repetir partes.'),
         h('div', { class: 'fila' },
           boton('Duplicar', () => { guardarPaso(); portapapelesClip = { ...E.tramos[E.sel] }; pegar(); }, 'chico'),
           boton('Copiar', copiar, 'chico'),
-          portapapelesClip ? boton('Pegar', () => { guardarPaso(); pegar(); }, 'chico') : null,
+          sePuedePegar() ? boton('Pegar', () => { guardarPaso(); pegar(); }, 'chico') : null,
           varios ? boton('◀ Antes', () => { guardarPaso(); ordenar(() => { const [y] = E.tramos.splice(E.sel, 1); E.tramos.splice(E.sel - 1, 0, y); E.sel -= 1; }); }, 'chico', E.sel === 0) : null,
           varios ? boton('Después ▶', () => { guardarPaso(); ordenar(() => { const [y] = E.tramos.splice(E.sel, 1); E.tramos.splice(E.sel + 1, 0, y); E.sel += 1; }); }, 'chico', E.sel >= E.tramos.length - 1) : null,
           varios ? boton('Borrar pedazo', () => { guardarPaso(); ordenar(() => { E.tramos.splice(E.sel, 1); }); elegirPedazo(E.sel); }, 'chico peligro') : null)),
@@ -1479,7 +1496,7 @@ function editorDeClip() {
           varios ? boton('Esta velocidad a todos', cambio(() => { E.tramos.forEach((y) => { y.velocidad = x.velocidad; }); }), 'chico') : null,
           h('label', { class: 'casilla-texto' }, h('input', { type: 'checkbox', checked: !!x.mudo, onchange: (e) => { guardarPaso(); x.mudo = e.target.checked; refrescar(); pintarEdicion(); } }), h('span', {}, 'Sin sonido')))),
       // Formato
-      h('div', { class: 'pe-bloque' },
+      ed.audio ? null : h('div', { class: 'pe-bloque' },
         h('span', { class: 'et' }, 'Formato'),
         h('div', { class: 'fila' },
           seg([['original', 'Original'], ['libre', 'Libre'], ['16:9', '16:9'], ['9:16', '9:16'], ['1:1', '1:1'], ['4:5', '4:5']], E.formato, elegirFormato, 'Formato')),
@@ -1487,7 +1504,7 @@ function editorDeClip() {
           h('span', { class: 'nota' }, PROPORCIONES[E.formato] ? 'Arrastrá el recuadro sobre el video; las esquinas lo agrandan.' : 'Arrastrá el recuadro y sus bordes sobre el video.'),
           PROPORCIONES[E.formato] ? boton('Centrar', cambio(() => elegirFormato(E.formato)), 'chico') : null) : null),
       // Textos y recuadros
-      h('div', { class: 'pe-bloque' },
+      ed.audio ? null : h('div', { class: 'pe-bloque' },
         h('div', { class: 'fila' },
           h('span', { class: 'et' }, 'Textos y recuadros'),
           boton('+ Texto', () => sumarCapa({ tipo: 'texto', texto: 'Texto', x: 0.5, y: 0.15, tam: 0.08, color: '#ffffff', fondo: false }), 'chico'),
@@ -1496,7 +1513,8 @@ function editorDeClip() {
         editorCapa || (E.capas.length ? h('p', { class: 'nota' }, 'Tocá uno (acá o sobre el video) para editarlo. Sobre el video: arrastrá para mover, la esquina para el tamaño, doble clic en un texto para escribir. Supr lo quita.') : h('p', { class: 'nota' }, 'Para poner un título o marcar algo (borde) o taparlo (relleno). Se acomodan arrastrándolos sobre el video.'))),
       // Fundido
       h('div', { class: 'pe-bloque' },
-        h('label', { class: 'casilla-texto' }, h('input', { type: 'checkbox', checked: E.fundido, onchange: (e) => { guardarPaso(); E.fundido = e.target.checked; refrescar(); pintarEdicion(); } }), h('span', {}, 'Fundido a negro al empezar y al terminar'))));
+        h('label', { class: 'casilla-texto' }, h('input', { type: 'checkbox', checked: E.fundido, onchange: (e) => { guardarPaso(); E.fundido = e.target.checked; refrescar(); pintarEdicion(); } }), h('span', {}, ed.audio ? 'Que empiece y termine de a poco' : 'Fundido a negro al empezar y al terminar'))),
+    ].filter(Boolean));
   }
   // Atajos del editor: S corta, Ctrl+Z deshace, Ctrl+C / Ctrl+V / Ctrl+D con el pedazo, Supr y flechas con el texto o recuadro elegido.
   ed.teclas = (e) => {
@@ -1504,7 +1522,7 @@ function editorDeClip() {
     const k = e.key; const ctrl = e.ctrlKey || e.metaKey;
     if (ctrl && (k === 'z' || k === 'Z')) { deshacerEdicion(); return true; }
     if (ctrl && (k === 'c' || k === 'C') && capaSel === -1) { copiar(); return true; }
-    if (ctrl && (k === 'v' || k === 'V') && portapapelesClip) { guardarPaso(); pegar(); return true; }
+    if (ctrl && (k === 'v' || k === 'V') && sePuedePegar()) { guardarPaso(); pegar(); return true; }
     if (ctrl && (k === 'd' || k === 'D')) { guardarPaso(); if (capaSel !== -1) { const c = E.capas[capaSel]; E.capas.push({ ...c, x: Math.min(0.9, c.x + 0.04), y: Math.min(0.9, c.y + 0.04) }); capaSel = E.capas.length - 1; refrescar(); pintarEdicion(); } else { portapapelesClip = { ...E.tramos[E.sel] }; pegar(); } return true; }
     if (ctrl || e.altKey) return false;
     if (k === 's' || k === 'S') { cortarAca(); return true; }
@@ -1549,20 +1567,22 @@ function editorDeClip() {
   const masOpciones = menuKebab([
     { texto: 'Abrir en el reproductor', icono: 'play', hacer: () => pedir('clips:abrir', ed.archivo).catch((er) => decir(er.message, 'mal')) },
     { texto: 'Mostrar en la carpeta', icono: 'carpeta', hacer: () => pedir('clips:mostrar', ed.archivo).catch((er) => decir(er.message, 'mal')) },
-    { texto: '¿No se ve bien acá?', detalle: 'Preparar una vista previa compatible', icono: 'actualizar', hacer: () => ed.forzarVista() },
-    null,
-    { texto: 'Convertir para editar', detalle: 'MP4 H.264 para After Effects, Premiere…', icono: 'clip', hacer: () => transformar('editable') },
-    { texto: 'Comprimir…', detalle: 'Que pese menos', icono: 'bajar', hacer: () => ed.comprimir() },
-    { texto: 'Sacar el audio (MP3)', icono: 'musica', hacer: () => transformar('mp3') },
-    { texto: 'Convertir a GIF', detalle: 'Los primeros 30 segundos', icono: 'camara', hacer: () => transformar('gif') },
+    ...(ed.audio ? (/^\.mp3$/i.test(ed.ext) ? [] : [null, { texto: 'Convertir a MP3', icono: 'musica', hacer: () => transformar('mp3') }]) : [
+      { texto: '¿No se ve bien acá?', detalle: 'Preparar una vista previa compatible', icono: 'actualizar', hacer: () => ed.forzarVista() },
+      null,
+      { texto: 'Convertir para editar', detalle: 'MP4 H.264 para After Effects, Premiere…', icono: 'clip', hacer: () => transformar('editable') },
+      { texto: 'Comprimir…', detalle: 'Que pese menos', icono: 'bajar', hacer: () => ed.comprimir() },
+      { texto: 'Sacar el audio (MP3)', icono: 'musica', hacer: () => transformar('mp3') },
+      { texto: 'Convertir a GIF', detalle: 'Los primeros 30 segundos', icono: 'camara', hacer: () => transformar('gif') },
+    ]),
     null,
     { texto: 'Mandar a la Papelera', icono: 'tacho', peligro: true, hacer: async () => {
       await soltarVideos();
       try { const r = await pedir('clips:papelera', ed.archivo); clipEditor = null; pintar(true); cargarClips(); avisarConDeshacer(r.texto, r.id, r.plazo); } catch (er) { decir(er.message, 'mal'); await cargar(true).catch(() => {}); }
     } },
-  ], 'Más opciones del clip');
+  ], 'Más opciones');
   // Pantalla completa propia (la del reproductor no anda bien adentro de Ajustes): doble clic, el botón o la tecla F; Esc sale.
-  const cine = h('div', { class: 'video-caja' }, video, mascara, capasCaja,
+  const cine = ed.audio ? h('div', { class: 'video-caja audio-caja' }, h('span', { class: 'audio-icono', html: icono('musica', 34) }), video) : h('div', { class: 'video-caja' }, video, mascara, capasCaja,
     h('button', { type: 'button', class: 'boton-cine', title: 'Pantalla completa (F)', 'aria-label': 'Pantalla completa', html: icono('expandir', 18), onclick: () => alternarCine() }));
   const alternarCine = async (forzar) => {
     const si = forzar !== undefined ? forzar : !cine.classList.contains('cine');
@@ -1572,10 +1592,12 @@ function editorDeClip() {
     cine.querySelector('.boton-cine').setAttribute('aria-label', si ? 'Salir de pantalla completa' : 'Pantalla completa');
     pedir('ventana:pantallaCompleta', si).catch(() => {});
   };
-  ed.alternarCine = alternarCine;
-  video.addEventListener('dblclick', (e) => { e.preventDefault(); alternarCine(); });
+  if (!ed.audio) {
+    ed.alternarCine = alternarCine;
+    video.addEventListener('dblclick', (e) => { e.preventDefault(); alternarCine(); });
+  }
   const nombres = [...new Set((cfg.contactos || []).map((x) => String(x.nombre || '').split(',')[0].trim()).filter(Boolean))];
-  ed.nodo = h('div', { class: 'editor-clip' },
+  ed.nodo = h('div', { class: `editor-clip${ed.audio ? ' de-audio' : ''}` },
     h('datalist', { id: 'contactos-clips' }, nombres.map((n) => h('option', { value: n }))),
     h('div', { class: 'editor-cabeza' },
       boton('← Clips', () => cerrarEditor(), 'chico'),
@@ -1596,8 +1618,8 @@ function editorDeClip() {
       h('span', { style: 'flex:1' }),
       h('span', { class: 'nota', html: `${icono('whatsapp', 16)}` }), destino, enviar),
     h('div', { class: 'editor-mensaje' }, mensaje, barra),
-    h('p', { class: 'nota editor-atajos' }, 'Espacio: reproducir · S: cortar · Ctrl+Z: deshacer · Ctrl+C / Ctrl+V: copiar y pegar · Supr: borrar · F: pantalla completa',
-      botonInfo('Arrastrá las manijas para elegir el recorte; tocá la línea para moverte. En "Edición": cortar en pedazos, copiar y pegar, velocidad, textos y recuadros. "Guardar" reemplaza el clip (con Deshacer); en la flechita está "Guardar una copia".')));
+    h('p', { class: 'nota editor-atajos' }, 'Espacio: reproducir · S: cortar · Ctrl+Z: deshacer · Ctrl+C / Ctrl+V: copiar y pegar · Supr: borrar' + (ed.audio ? '' : ' · F: pantalla completa'),
+      botonInfo(`Arrastrá las manijas para elegir el recorte; tocá la línea para moverte. En "Edición": cortar en pedazos, copiar y pegar, velocidad${ed.audio ? ' y fundido' : ', textos y recuadros'}. "Guardar" reemplaza el original (con Deshacer); en la flechita está "Guardar una copia".`)));
   refrescar();
   cargar(false).catch((er) => decir(er.message, 'mal'));
   return ed.nodo;
@@ -1654,7 +1676,7 @@ function listaDeClips() {
     h('button', { type: 'button', class: `boton chico estrella-filtro${clipsUI.favoritos ? ' on' : ''}`, 'aria-pressed': String(clipsUI.favoritos), onclick: () => { clipsUI.favoritos = !clipsUI.favoritos; clipsUI.pagina = 0; pintar(); }, html: `${icono('estrella', 14)}<span>Favoritos</span>` }));
   const paginador = vis.paginas > 1 ? h('div', { class: 'fila clips-paginas' },
     Object.assign(boton('Anteriores', () => irPagina(clipsUI.pagina - 1), 'chico'), { disabled: clipsUI.pagina === 0 }),
-    h('span', { class: 'nota' }, `Página ${clipsUI.pagina + 1} de ${vis.paginas} · ${vis.total} clips`),
+    h('span', { class: 'nota' }, `Página ${clipsUI.pagina + 1} de ${vis.paginas} · ${vis.total} archivos`),
     Object.assign(boton('Siguientes', () => irPagina(clipsUI.pagina + 1), 'chico'), { disabled: clipsUI.pagina >= vis.paginas - 1 })) : null;
   const hechos = vis.pagina.map((x) => {
     const foto = miniaturas.get(x.archivo);
@@ -1668,7 +1690,7 @@ function listaDeClips() {
       } catch (er) { avisarGuardado(er.message); }
     };
     return h('div', { class: 'clip-fila', 'data-archivo': x.archivo },
-      h('button', { type: 'button', class: 'cuadro', onclick: () => abrirEditor(x), title: 'Recortar, guardar y enviar', 'aria-label': `Editar ${x.nombre}` }, h('img', { class: 'miniatura', alt: '', 'data-archivo': x.archivo, src: foto || undefined, hidden: !foto }), h('span', { class: 'sin-foto', hidden: !!foto }, 'Editar'), h('span', { class: 'cuadro-play', html: icono('tijera', 18) })),
+      h('button', { type: 'button', class: 'cuadro', onclick: () => abrirEditor(x), title: 'Recortar, guardar y enviar', 'aria-label': `Editar ${x.nombre}` }, h('img', { class: 'miniatura', alt: '', 'data-archivo': x.archivo, src: foto || undefined, hidden: !foto }), x.audio ? h('span', { class: 'sin-foto', html: icono('musica', 34) }) : h('span', { class: 'sin-foto', hidden: !!foto }, 'Editar'), h('span', { class: 'cuadro-play', html: icono('tijera', 18) })),
       h('div', { class: 'quien-espacio', onclick: () => abrirEditor(x), style: 'cursor:pointer' }, h('div', { class: 'nombre-clip', title: 'Recortar, guardar y enviar' }, x.nombre), h('div', { class: 'nota' }, [x.juego, tamano(x.bytes), hace(x.fecha)].filter(Boolean).join(' · ')),
         h('div', { class: 'progreso fino fila-progreso', hidden: !trabajo, title: trabajo ? `${TAREAS_CLIP[trabajo.tipo]}… ${trabajo.porcentaje} %` : '' }, h('i', { style: `width:${trabajo ? trabajo.porcentaje : 0}%` }))),
       h('div', { class: 'acciones-clip' },
@@ -1684,11 +1706,12 @@ function listaDeClips() {
           { texto: 'Abrir en el reproductor', icono: 'play', hacer: () => pedir('clips:abrir', x.archivo).catch((er) => avisarGuardado(er.message)) },
           { texto: 'Mostrar en la carpeta', icono: 'carpeta', hacer: () => pedir('clips:mostrar', x.archivo).catch((er) => avisarGuardado(er.message)) },
           null,
+          ...(x.audio ? (/\.mp3$/i.test(x.nombre) ? [] : [{ texto: 'Convertir a MP3', icono: 'musica', hacer: () => transformarDesdeLista('mp3') }, null]) : [
           { texto: 'Convertir para editar', detalle: 'MP4 H.264 para After Effects, Premiere…', icono: 'clip', hacer: () => transformarDesdeLista('editable') },
           { texto: 'Comprimir…', detalle: 'Que pese menos', icono: 'bajar', hacer: () => { abrirEditor(x); setTimeout(() => clipEditor && clipEditor.comprimir && clipEditor.comprimir(), 60); } },
           { texto: 'Sacar el audio (MP3)', icono: 'musica', hacer: () => transformarDesdeLista('mp3') },
           { texto: 'Convertir a GIF', detalle: 'Los primeros 30 segundos', icono: 'camara', hacer: () => transformarDesdeLista('gif') },
-          null,
+          null]),
           { texto: 'Mandar a la Papelera', icono: 'tacho', peligro: true, hacer: async () => { try { const r = await pedir('clips:papelera', x.archivo); avisarConDeshacer(r.texto, r.id, r.plazo); } catch (er) { avisarGuardado(er.message); } cargarClips(); } },
         ], `Más opciones de ${x.nombre}`)));
   });
@@ -1696,8 +1719,9 @@ function listaDeClips() {
     h('datalist', { id: 'contactos-clips' }, nombres.map((n) => h('option', { value: n }))),
     h('div', { class: 'clips-barra' }, (clipsGuardados || []).length ? filtros : null,
       h('label', { class: 'nota enviar-a', title: 'Contacto o grupo de WhatsApp para "Enviar"' }, h('span', { html: icono('whatsapp', 15) }), destino),
+      boton('Abrir otro archivo…', abrirOtroArchivo, 'chico'),
       botonIcono('actualizar', 'Actualizar', cargarClips)),
-    hechos.length ? h('div', { class: 'clips-lista' }, hechos) : h('div', { class: 'vacio' }, (clipsGuardados || []).length ? 'No hay clips en esa carpeta.' : 'Todavía no hay clips en la carpeta. Cuando guardes uno, aparece acá.'),
+    hechos.length ? h('div', { class: 'clips-lista' }, hechos) : h('div', { class: 'vacio' }, (clipsGuardados || []).length ? 'No hay nada en esa carpeta.' : 'Todavía no hay nada. Los clips que guardes y lo que descargues aparecen acá.'),
     paginador);
 }
 // Papelera: el primer toque pide confirmación en el mismo botón ("¿Seguro?" aparece flotando, sin mover nada de la fila);
@@ -1782,10 +1806,10 @@ jarvis.escuchar('clips-trabajo', (d) => {
 });
 // Atajos del editor: F = pantalla completa, Esc = salir de ella.
 document.addEventListener('keydown', (e) => {
-  if (!clipEditor || !clipEditor.alternarCine || seccion !== 'clips') return;
+  if (!clipEditor || seccion !== 'clips') return;
   const enCine = document.body.classList.contains('con-cine');
   if (e.key === 'Escape' && enCine) { e.preventDefault(); clipEditor.alternarCine(false); }
-  else if ((e.key === 'f' || e.key === 'F') && !escribiendo() && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); clipEditor.alternarCine(); }
+  else if (clipEditor.alternarCine && (e.key === 'f' || e.key === 'F') && !escribiendo() && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); clipEditor.alternarCine(); }
   else if (clipEditor.teclas && clipEditor.teclas(e)) e.preventDefault();
 });
 
@@ -2557,7 +2581,7 @@ const secciones = {
   },
 
   clips() {
-    if (clipEditor) return [h('h1', {}, 'Editar clip'), editorDeClip()];
+    if (clipEditor) return [h('h1', {}, clipEditor.audio ? 'Recortar canción' : 'Editar clip'), editorDeClip()];
     const todo = this._clips();
     const i = todo.findIndex((n) => n && n.tagName === 'H2' && n.textContent === 'Video');
     const estado = todo.filter((n) => n && n.classList && n.classList.contains('campo') && /^Estado/.test(n.textContent));
@@ -2585,7 +2609,7 @@ const secciones = {
   },
   _clips() {
     const c = cfg.clips;
-    if (clipEditor) return [h('h1', {}, 'Editar clip'), editorDeClip()];
+    if (clipEditor) return [h('h1', {}, clipEditor.audio ? 'Recortar canción' : 'Editar clip'), editorDeClip()];
     const e = clipsEstado;
     const carpetaInput = texto(c, 'carpeta', guardar, { placeholder: 'D:\\Videos\\Clips' });
     if (!nombresFilas) nombresFilas = Object.entries(c.nombres || {}).map(([programa, carpeta]) => ({ programa, carpeta }));
@@ -3347,12 +3371,13 @@ const secciones = {
         h('b', {}, x.nombre || x.url),
         h('span', { class: 'ayuda' }, x.estado === 'bajando' ? `${x.modo === 'audio' ? 'Audio' : 'Video'} · bajando${x.pct ? ` ${x.pct} %` : '…'}` : x.estado === 'espera' ? `${x.modo === 'audio' ? 'Audio' : 'Video'} · esperando su turno` : x.estado === 'error' ? `No se pudo: ${x.error}` : `${x.modo === 'audio' ? 'Audio (mp3)' : 'Video'} · ${hace(x.cuando)}`)),
       x.estado === 'listo' && x.archivo ? h('div', { class: 'fila' },
+        x.para === 'celular' ? null : boton('Recortar', () => { irA('clips'); abrirEditor({ archivo: x.archivo, nombre: x.archivo.split(/[\\/]/).pop() }); }, 'chico'),
         boton('Abrir', () => pedir('descargas:abrir', x.archivo).catch((er) => avisarGuardado(er.message)), 'chico'),
         boton('En la carpeta', () => pedir('descargas:mostrar', x.archivo).catch((er) => avisarGuardado(er.message)), 'chico')) : null);
     const hechas = [...(e.activa ? [e.activa] : []), ...(e.enCola || []), ...(e.historial || [])];
     return [
       h('h1', {}, 'Descargas'),
-      h('p', { class: 'bajada' }, 'Con yt-dlp, Jarvis baja el video (o solo el audio en mp3) de lo que estás mirando en el navegador. Decile "descargá este video" o "descargá el audio de este video" con el navegador al frente (si no encuentra la pestaña, usa el link que tengas copiado). Se guardan en la carpeta Descargas, junto a tus clips; los audios, en Descargas\\Audio.'),
+      h('p', { class: 'bajada' }, 'Con yt-dlp, Jarvis baja el video (o solo el audio en mp3) de lo que estás mirando en el navegador. Decile "descargá este video" o "descargá el audio de este video" con el navegador al frente (si no encuentra la pestaña, usa el link que tengas copiado). Se guardan en la carpeta Descargas, junto a tus clips; los audios, en Descargas\\Audio. Todo aparece también en Clips, para recortarlo.'),
       
       h('div', { class: 'fila' },
         h('input', { type: 'text', placeholder: 'Pegá el link del video (vacío = el de tu navegador o el que copiaste)', value: descargasUI.enlace, style: 'flex:1;min-width:240px', 'aria-label': 'Link del video', oninput: (ev) => { descargasUI.enlace = ev.target.value; } }),
@@ -4044,7 +4069,7 @@ secciones.resumen = function resumen() {
   const saludo = `${hora < 6 ? 'Buenas noches' : hora < 13 ? 'Buen día' : hora < 20 ? 'Buenas tardes' : 'Buenas noches'}${cfg.usuario ? `, ${cfg.usuario}` : ''}`;
   const pend = pendientes();
   const problemas = Object.entries(pend).filter(([k]) => k !== 'resumen' && k !== 'sistema');
-  const ultimo = (clipsGuardados || []).slice().sort((a, b) => b.fecha - a.fecha)[0];
+  const ultimo = videosGuardados().slice().sort((a, b) => b.fecha - a.fecha)[0];
   if (ultimo) setTimeout(() => pedirMiniaturas([ultimo]), 0);
   const hace = (t) => { const mm = Math.round((Date.now() - t) / 60000); return mm < 1 ? 'recién' : mm < 60 ? `hace ${mm} min` : mm < 1440 ? `hace ${Math.round(mm / 60)} h` : new Date(t).toLocaleDateString('es-AR', { day: 'numeric', month: 'short' }); };
   const pedidos = (registros || []).filter((r) => r.dicho && r.origen !== 'aviso').slice(0, 4);
@@ -4114,13 +4139,13 @@ secciones.servicios = function servicios() {
 // ---------- Almacenamiento: elegir varios videos (con Shift, un rango) para comprimirlos o mandarlos a la Papelera ----------
 const lote = { sel: new Set(), ultimo: null, orden: 'tamano', asc: false, carpeta: '', trabajo: null, nivel: 'medio', reemplazar: true, mostrar: 100 };
 function videosDelLote() {
-  const l = (clipsGuardados || []).filter((x) => !lote.carpeta || (x.juego || '') === lote.carpeta);
+  const l = videosGuardados().filter((x) => !lote.carpeta || (x.juego || '') === lote.carpeta);
   const k = { tamano: (x) => x.bytes, fecha: (x) => x.fecha, nombre: (x) => x.nombre.toLowerCase() }[lote.orden];
   return l.slice().sort((a, b) => { const va = k(a); const vb = k(b); const c = typeof va === 'string' ? va.localeCompare(vb, 'es', { numeric: true }) : va - vb; return lote.asc ? c : -c; });
 }
 const tamanoCorto = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(1).replace('.', ',')} GB` : `${Math.round((b || 0) / 1e6)} MB`);
 async function hacerLote(tipo) {
-  const elegidos = (clipsGuardados || []).filter((x) => lote.sel.has(x.archivo));
+  const elegidos = videosGuardados().filter((x) => lote.sel.has(x.archivo));
   if (!elegidos.length) return;
   if (tipo === 'papelera') {
     if (!await confirmar({ titulo: `¿Mandar ${elegidos.length} ${elegidos.length === 1 ? 'video' : 'videos'} a la Papelera?`, texto: 'Se pueden recuperar desde la Papelera de Windows.', si: 'Mandar a la Papelera', peligro: true })) return;
@@ -4148,7 +4173,7 @@ function bloqueVideosEnLote(tamano) {
   if (!clipsGuardados) return h('section', { class: 'bloque-espacio' }, h('h2', {}, 'Tus videos'), h('p', { class: 'nota cargando' }, 'Leyendo la carpeta…'));
   const lista = videosDelLote();
   const vis = lista.slice(0, lote.mostrar);
-  const elegidos = (clipsGuardados || []).filter((x) => lote.sel.has(x.archivo));
+  const elegidos = videosGuardados().filter((x) => lote.sel.has(x.archivo));
   const bytesSel = elegidos.reduce((t, x) => t + x.bytes, 0);
   const todosVis = vis.length && vis.every((x) => lote.sel.has(x.archivo));
   const tocar = (x, i, ev) => {
@@ -4161,10 +4186,10 @@ function bloqueVideosEnLote(tamano) {
     lote.ultimo = i;
     pintar();
   };
-  const carpetas = [...new Set((clipsGuardados || []).map((x) => x.juego || ''))].sort();
+  const carpetas = [...new Set(videosGuardados().map((x) => x.juego || ''))].sort();
   const t = lote.trabajo;
   return h('section', { class: 'bloque-espacio lote' },
-    h('div', { class: 'cabeza-espacio' }, h('h2', {}, 'Tus videos'), h('span', { class: 'cifra-chica' }, tamano((clipsGuardados || []).reduce((n, x) => n + x.bytes, 0)))),
+    h('div', { class: 'cabeza-espacio' }, h('h2', {}, 'Tus videos'), h('span', { class: 'cifra-chica' }, tamano(videosGuardados().reduce((n, x) => n + x.bytes, 0)))),
     h('p', { class: 'bajada' }, 'Clips, grabaciones y descargas. Elegí varios (con Shift elegís todos los del medio) para comprimirlos o mandarlos a la Papelera.'),
     h('div', { class: 'fila lote-filtros' },
       h('select', { 'aria-label': 'Carpeta', onchange: (e) => { lote.carpeta = e.target.value; lote.ultimo = null; pintar(); } }, h('option', { value: '' }, 'Todas las carpetas'), carpetas.map((c) => h('option', { value: c, selected: c === lote.carpeta }, c || '(sueltos)'))),
@@ -4563,7 +4588,7 @@ document.getElementById('salir').addEventListener('click', async () => {
 });
 
 jarvis.escuchar('actualizacion', (e) => { compo.act = e; if (seccion === 'actualizaciones') pintar(); });
-jarvis.escuchar('descargas', (e) => { if (descargasEstado) descargasEstado = { ...descargasEstado, ...e }; if (seccion === 'descargas' && !escribiendo()) pintar(); });
+jarvis.escuchar('descargas', (e) => { const termino = descargaActiva && !e.activa; descargaActiva = !!e.activa; if (termino && clipsGuardados) cargarClips(); if (descargasEstado) descargasEstado = { ...descargasEstado, ...e }; if (seccion === 'descargas' && !escribiendo()) pintar(); });
 jarvis.escuchar('notas', () => { if (seccion === 'notas' || notasLista) cargarNotas(); });
 jarvis.escuchar('wa', (estado) => { whatsapp = estado; pintarPuntosDelMenu(); if (seccion === 'whatsapp' || (seccion === 'resumen' && !escribiendo())) pintar(); });
 // ¿Está escribiendo algo? (un interruptor o un deslizador con el foco no cuenta: si no, la hoja no se actualiza al tocarlos)

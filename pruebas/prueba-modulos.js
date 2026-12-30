@@ -2215,6 +2215,79 @@ prueba('clips: el filtro de unión limita el audio y la configuración trae el v
   assert.strictEqual(config.leerConfig().clips.volumenSistema, 0.8);
 });
 
+prueba('clips: las canciones descargadas aparecen y se recortan (sin recomprimir, con pedazos, y de cualquier carpeta)', async () => {
+  const { spawnSync } = require('child_process');
+  const clips = require('../src/main/clips');
+  if (spawnSync('ffmpeg', ['-version']).status !== 0) { console.log('      (sin ffmpeg: se omite)'); return; }
+  process.env.JARVIS_FFMPEG = 'ffmpeg';
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'canciones-'));
+  const carpeta = path.join(base, 'clips'); const otra = path.join(base, 'Mis descargas'); const suelta = path.join(base, 'suelta');
+  for (const d of [path.join(carpeta, 'Descargas', 'Audio'), path.join(otra, 'Audio'), suelta]) fs.mkdirSync(d, { recursive: true });
+  const previo = config.leerConfig();
+  const poner = (descargas) => config.guardarConfig({ ...previo, clips: { ...previo.clips, carpeta }, descargas: { ...previo.descargas, carpeta: descargas } });
+  const datosDe = (f) => String(spawnSync('ffmpeg', ['-hide_banner', '-i', f]).stderr);
+  const largo = (f) => clips.duracionDe(datosDe(f));
+  // Los primeros 5 s son 440 Hz y el resto 880 Hz: así se sabe qué parte quedó.
+  const hacer = (f, codec) => { const r = spawnSync('ffmpeg', ['-y', '-hide_banner', '-f', 'lavfi', '-i', "aevalsrc='0.4*sin(2*PI*(if(lt(t,5),440,880))*t)':s=44100:d=12", '-metadata', 'title=Tema', ...codec, f]); assert.strictEqual(r.status, 0, String(r.stderr).slice(-300)); };
+  const cruces = (f, desde, dura) => { const b = spawnSync('ffmpeg', ['-loglevel', 'error', '-ss', String(desde), '-t', String(dura), '-i', f, '-ac', '1', '-ar', '44100', '-f', 's16le', '-']).stdout; let n = 0; for (let i = 2; i + 1 < b.length; i += 2) if (b.readInt16LE(i - 2) < 0 && b.readInt16LE(i) >= 0) n++; return n / (b.length / 2 / 44100); };
+  try {
+    poner('');
+    const mp3 = path.join(carpeta, 'Descargas', 'Audio', 'Tema - Artista [abc123].mp3');
+    hacer(mp3, ['-c:a', 'libmp3lame', '-q:a', '0']);
+    fs.writeFileSync(path.join(carpeta, 'Descargas', 'Video.f137.mp4'), 'a medias');
+    const lista = clips.listar(Infinity, { todo: true });
+    assert.deepStrictEqual(lista.map((x) => [x.nombre, x.juego, x.audio]), [['Tema - Artista [abc123].mp3', path.join('Descargas', 'Audio'), true]]);
+    assert.strictEqual(clips.listar(Infinity).some((x) => x.audio), false, 'donde se piden videos no aparecen canciones');
+    assert.strictEqual(await clips.miniatura(mp3), '');
+    assert.match(await clips.onda(mp3), /^data:image\/png;base64,/);
+    // Un trozo: sin volver a comprimir y con el título.
+    const r = await clips.recortar(mp3, { desde: 6, hasta: 10 });
+    assert.strictEqual(path.basename(r.archivo), 'Tema - Artista [abc123] (recorte).mp3');
+    assert.ok(Math.abs(largo(r.archivo) - 4) < 0.15, `dura ${largo(r.archivo)}`);
+    assert.match(datosDe(r.archivo), /title\s*: Tema/);
+    assert.ok(cruces(r.archivo, 0.5, 2) > 750, 'es la segunda parte'); // 880 Hz; la primera daría unos 440
+    // Guardar encima y deshacer: sigue siendo un .mp3.
+    const g = await clips.recortar(mp3, { desde: 0, hasta: 3, reemplazar: true });
+    assert.strictEqual(g.archivo, mp3);
+    assert.ok(Math.abs(largo(mp3) - 3) < 0.15);
+    await clips.deshacerRecorte(g.deshacer);
+    assert.ok(Math.abs(largo(mp3) - 12) < 0.15);
+    // Sacar el medio, con fundido.
+    const p = await clips.recortar(mp3, { desde: 0, hasta: 5, edicion: { tramos: [{ fuente: mp3, desde: 0, hasta: 3 }, { fuente: mp3, desde: 8, hasta: 12, velocidad: 2 }], fundido: true } });
+    assert.ok(Math.abs(largo(p.archivo) - 5) < 0.2, `dura ${largo(p.archivo)}`);
+    // Los demás formatos conservan el suyo.
+    for (const [ext, codec, sale] of [['.m4a', ['-c:a', 'aac'], 'aac'], ['.opus', ['-c:a', 'libopus'], 'opus'], ['.ogg', ['-c:a', 'libvorbis'], 'vorbis'], ['.flac', ['-c:a', 'flac'], 'flac'], ['.wav', ['-c:a', 'pcm_s16le'], 'pcm_s16le'], ['.aac', ['-c:a', 'aac'], 'aac']]) {
+      const f = path.join(carpeta, `otro${ext}`); hacer(f, codec);
+      const x = await clips.recortar(f, { desde: 2, hasta: 5 });
+      assert.strictEqual(path.extname(x.archivo), ext);
+      assert.ok(Math.abs(largo(x.archivo) - 3) < 0.3, `${ext} dura ${largo(x.archivo)}`);
+      assert.match(datosDe(x.archivo), new RegExp(`Audio: ${sale}`));
+    }
+    // Por WhatsApp van como audio, nunca como video.
+    const mandados = [];
+    const noVideo = async () => { throw new Error('no va como video'); };
+    const anotar = async (quien, ruta, nombre) => { mandados.push([quien, nombre, Math.round(largo(ruta))]); return 'Audio enviado.'; };
+    await clips.enviarGuardado(mp3, 'Tomi', noVideo, anotar);
+    await clips.enviarRecorte(mp3, { desde: 1, hasta: 4 }, 'Tomi', noVideo, anotar);
+    assert.deepStrictEqual(mandados, [['Tomi', path.basename(mp3), 12], ['Tomi', path.basename(mp3), 3]]);
+    await assert.rejects(() => clips.transformar(mp3, 'gif'), /solo para videos/);
+    // Un archivo de otra carpeta: solo si la persona lo eligió, y lo que sale de él también se puede tocar.
+    const lejos = path.join(suelta, 'Bajada del navegador.mp3'); hacer(lejos, ['-c:a', 'libmp3lame']);
+    await assert.rejects(() => clips.recortar(lejos, { desde: 0, hasta: 2 }), /no está en la carpeta/);
+    assert.throws(() => clips.abrirDeAfuera('/etc/passwd'), /no se puede recortar/);
+    clips.abrirDeAfuera(lejos);
+    const l = await clips.recortar(lejos, { desde: 0, hasta: 2 });
+    assert.ok(clips.dentroDeCarpeta(l.archivo) && clips.dentroDeCarpeta(clips.renombrar(l.archivo, 'Tono')));
+    assert.ok(!clips.dentroDeCarpeta(path.join(suelta, 'vecina.mp3')));
+    // La carpeta de Descargas puesta en otro lado también se ve.
+    poner(otra);
+    fs.copyFileSync(mp3, path.join(otra, 'Audio', 'Lejana.mp3'));
+    const fuera = clips.listar(Infinity, { todo: true }).find((x) => x.nombre === 'Lejana.mp3');
+    assert.deepStrictEqual([fuera.juego, fuera.afuera], [path.join('Descargas', 'Audio'), true]);
+    assert.ok(!fs.readdirSync(path.dirname(mp3)).some((n) => /parte|editando/.test(n)), 'no quedan archivos a medias');
+  } finally { config.guardarConfig(previo); fs.rmSync(base, { recursive: true, force: true }); }
+});
+
 prueba('clips: renombrar y recortar un clip guardado (clip nuevo, reemplazo y solo para enviar)', async () => {
   const { spawnSync } = require('child_process');
   const clips = require('../src/main/clips');

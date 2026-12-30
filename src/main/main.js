@@ -804,17 +804,23 @@ manejar('descargas:actualizar', () => descargas.actualizar());
 manejar('descargas:carpeta', async () => { const r = await shell.openPath(descargas.carpetaDestino()); if (r) throw new Error(r); return true; });
 manejar('descargas:abrir', async (ruta) => { if (!descargas.dentroDeCarpeta(ruta)) throw new Error('Ese archivo no está en Descargas.'); const r = await shell.openPath(ruta); if (r) throw new Error(r); return true; });
 manejar('descargas:mostrar', (ruta) => { if (!descargas.dentroDeCarpeta(ruta)) throw new Error('Ese archivo no está en Descargas.'); shell.showItemInFolder(ruta); return true; });
-manejar('clips:lista', () => clips.listar(Infinity)); // todos: la pantalla de Clips los muestra de a páginas
+manejar('clips:lista', () => clips.listar(Infinity, { todo: true })); // videos y canciones: la pantalla de Clips los muestra de a páginas
+manejar('clips:onda', (archivo) => clips.onda(archivo));
+// Un video o una canción de cualquier carpeta, elegido a mano: se recorta en su lugar.
+manejar('clips:elegirArchivo', async () => {
+  const r = await dialog.showOpenDialog(ajustes && !ajustes.isDestroyed() ? ajustes : undefined, { title: 'Elegí una canción o un video', defaultPath: app.getPath('downloads'), properties: ['openFile'], filters: [{ name: 'Canciones y videos', extensions: ['mp3', 'm4a', 'aac', 'ogg', 'opus', 'wav', 'flac', 'mp4', 'webm', 'mkv'] }] });
+  return r.canceled || !r.filePaths[0] ? null : clips.abrirDeAfuera(r.filePaths[0]);
+});
 manejar('clips:miniatura', (archivo) => clips.miniatura(archivo));
 manejar('clips:abrir', async (archivo) => {
-  if (!clips.dentroDeCarpeta(archivo)) throw new Error('Ese video no está en la carpeta de clips.');
+  if (!clips.dentroDeCarpeta(archivo)) throw new Error('Ese archivo no está en la carpeta de clips.');
   const error = await shell.openPath(archivo);
   if (error) throw new Error(`No pude abrirlo: ${error}`);
 });
-manejar('clips:mostrar', (archivo) => { if (!clips.dentroDeCarpeta(archivo)) throw new Error('Ese video no está en la carpeta de clips.'); shell.showItemInFolder(archivo); });
-manejar('clips:enviar', ({ archivo, contacto }) => clips.enviarGuardado(archivo, contacto || leerConfig().clips.enviarA, (c, mp4) => whatsapp.enviarVideo(c, mp4)));
+manejar('clips:mostrar', (archivo) => { if (!clips.dentroDeCarpeta(archivo)) throw new Error('Ese archivo no está en la carpeta de clips.'); shell.showItemInFolder(archivo); });
+manejar('clips:enviar', ({ archivo, contacto }) => clips.enviarGuardado(archivo, contacto || leerConfig().clips.enviarA, (c, mp4) => whatsapp.enviarVideo(c, mp4), whatsapp.enviarArchivo));
 // Editor de clips: el video para la vista previa, renombrar, recortar (guardar o reemplazar) y mandar solo el trozo.
-manejar('clips:vista', (archivo) => { if (!clips.dentroDeCarpeta(archivo)) throw new Error('Ese video no está en la carpeta de clips.'); return servidor.compartirLocal(archivo); });
+manejar('clips:vista', (archivo) => { if (!clips.dentroDeCarpeta(archivo)) throw new Error('Ese archivo no está en la carpeta de clips.'); return servidor.compartirLocal(archivo); });
 manejar('clips:renombrar', ({ archivo, nombre }) => clips.renombrar(archivo, nombre));
 manejar('clips:recortar', ({ archivo, desde, hasta, reemplazar, edicion }) => clips.recortar(archivo, { desde, hasta, reemplazar: !!reemplazar, edicion: edicion || {}, mandar: (ruta) => shell.trashItem(ruta) }));
 manejar('escritorio:estado', () => escritorio.estado());
@@ -850,9 +856,9 @@ manejar('clips:papeleraVarios', async (archivos) => {
 });
 manejar('clips:mostrarArchivo', (ruta) => { if (!clips.enCarpeta(ruta)) throw new Error('Ese archivo no está en la carpeta de clips.'); shell.showItemInFolder(ruta); return true; });
 manejar('clips:vistaPrevia', async (archivo) => servidor.compartirLocal(await clips.vistaPrevia(archivo, (porcentaje) => avisarTrabajo({ archivo, tipo: 'vista', porcentaje }))));
-manejar('clips:enviarRecorte', ({ archivo, desde, hasta, contacto, edicion }) => clips.enviarRecorte(archivo, { desde, hasta, edicion: edicion || {} }, contacto || leerConfig().clips.enviarA, (c, mp4) => whatsapp.enviarVideo(c, mp4)));
+manejar('clips:enviarRecorte', ({ archivo, desde, hasta, contacto, edicion }) => clips.enviarRecorte(archivo, { desde, hasta, edicion: edicion || {} }, contacto || leerConfig().clips.enviarA, (c, mp4) => whatsapp.enviarVideo(c, mp4), whatsapp.enviarArchivo));
 // El clip se aparta 10 segundos (con "Deshacer") y después pasa a la Papelera de Windows.
-manejar('clips:papelera', async (archivo) => { const r = await clips.aLaPapelera(archivo, (ruta) => shell.trashItem(ruta)); return { texto: 'Mandé el clip a la Papelera.', id: r.id, plazo: r.plazo }; });
+manejar('clips:papelera', async (archivo) => { const r = await clips.aLaPapelera(archivo, (ruta) => shell.trashItem(ruta)); return { texto: `Mandé ${clips.esAudio(archivo) ? 'el audio' : 'el clip'} a la Papelera.`, id: r.id, plazo: r.plazo }; });
 manejar('musica:aDispositivo', (aparato) => musica.enviarActualA(String(aparato)));
 manejar('musica:aLaPC', () => { musica.soltarDestino(); return 'Listo, la música vuelve a esta PC.'; });
 manejar('clips:deshacer', (id) => clips.deshacerBorrado(String(id)));
@@ -1615,7 +1621,7 @@ celular.configurar({
   enviarClip: async (archivo, contacto) => {
     const para = contacto || leerConfig().clips.enviarA;
     const entrada = historial.empezar(`Mandar el clip ${path.basename(archivo)} a ${para || '?'} (desde el celular)`, 'celular');
-    try { const r = await clips.enviarGuardado(archivo, para, (x, mp4) => whatsapp.enviarVideo(x, mp4)); historial.terminar(entrada, { respuesta: 'Enviado.', ok: true }); return typeof r === 'string' ? r : `Listo, se lo mandé a ${para}.`; }
+    try { const r = await clips.enviarGuardado(archivo, para, (x, mp4) => whatsapp.enviarVideo(x, mp4), whatsapp.enviarArchivo); historial.terminar(entrada, { respuesta: 'Enviado.', ok: true }); return typeof r === 'string' ? r : `Listo, se lo mandé a ${para}.`; }
     catch (e) { historial.terminar(entrada, { respuesta: e.message, ok: false }); throw e; }
   },
   archivos: archivosParaCelular,
@@ -1642,7 +1648,7 @@ celular.configurar({
     const para = contacto || leerConfig().clips.enviarA;
     const entrada = historial.empezar(`Mandar un recorte de ${path.basename(archivo)} a ${para} (desde el celular)`, 'celular');
     try {
-      await clips.enviarRecorte(archivo, { desde: t.desde, hasta: t.hasta, edicion: t.edicion || {} }, para, (c, mp4) => whatsapp.enviarVideo(c, mp4));
+      await clips.enviarRecorte(archivo, { desde: t.desde, hasta: t.hasta, edicion: t.edicion || {} }, para, (c, mp4) => whatsapp.enviarVideo(c, mp4), whatsapp.enviarArchivo);
       const dicho = `Listo: le mandé el recorte a ${para}.`;
       historial.terminar(entrada, { respuesta: dicho, ok: true });
       return dicho;
@@ -1658,7 +1664,7 @@ celular.configurar({
     try {
       // Los clips siguen como siempre (se achican para que viajen como video); lo demás va tal cual (video, audio o documento).
       const r = clips.dentroDeCarpeta(archivo) && !descargas.dentroDeCarpeta(archivo) && /\.(mp4|mkv|webm|mov)$/i.test(archivo)
-        ? await clips.enviarGuardado(archivo, contacto, (x, mp4) => whatsapp.enviarVideo(x, mp4))
+        ? await clips.enviarGuardado(archivo, contacto, (x, mp4) => whatsapp.enviarVideo(x, mp4), whatsapp.enviarArchivo)
         : await whatsapp.enviarArchivo(contacto, archivo, path.basename(archivo));
       const dicho = typeof r === 'string' ? r : `Listo, se lo mandé a ${contacto}.`;
       historial.terminar(entrada, { respuesta: dicho, ok: true });

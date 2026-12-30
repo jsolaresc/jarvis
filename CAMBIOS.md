@@ -2,6 +2,15 @@
 
 Cada Release de GitHub toma de acá la sección de su versión. Al subir de versión, sumar la sección nueva arriba de todo.
 
+## 1.1.27
+
+**Clips**
+- **Las canciones y audios que descargás aparecen en Clips y se recortan ahí**: elegís la parte sobre la forma de onda, podés sacar un pedazo del medio, cambiar la velocidad o hacer que empiece y termine de a poco.
+- El recorte simple de MP3, M4A, AAC y WAV no vuelve a comprimir: suena igual que el original. "Guardar" se puede deshacer y "Guardar una copia" deja las dos.
+- **"Abrir otro archivo…"**: recortá una canción o un video de cualquier carpeta, por ejemplo lo que bajaste con el navegador.
+- En Descargas, cada archivo terminado tiene su botón "Recortar". Si pusiste la carpeta de Descargas en otro lado, también se ve en Clips.
+- Por WhatsApp, las canciones se mandan como audio.
+
 ## 1.1.26
 
 **Clips**
