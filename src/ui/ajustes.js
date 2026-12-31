@@ -675,7 +675,7 @@ const notaVozGrabando = { activa: false, desde: 0 };
 // ---------- Descargas (yt-dlp) ----------
 let descargasEstado = null;
 let descargaActiva = false; // al terminar una, la lista de Clips se vuelve a leer
-const descargasUI = { enlace: '', actualizando: '', bajando: false };
+const descargasUI = { enlace: '', usado: '', actualizando: '', bajando: false };
 async function cargarDescargas() {
   try { descargasEstado = await pedir('descargas:estado'); } catch (e) { descargasEstado = descargasEstado || { activa: null, enCola: [], historial: [], carpeta: '', ytdlp: null, version: null }; }
   if (seccion === 'descargas' && !escribiendo()) pintar();
@@ -877,7 +877,7 @@ let clipsGuardados = null; // [{ archivo, nombre, juego, bytes, fecha }] o null 
 const miniaturas = new Map(); // archivo -> data URL del cuadro del video
 let clipsEnviando = '';
 // Lista completa, de a páginas: filtro por carpeta (juego o programa) y orden por fecha, tamaño o nombre.
-const clipsUI = { carpeta: '', orden: 'fecha', asc: false, pagina: 0, favoritos: false };
+const clipsUI = { carpeta: '', orden: 'fecha', asc: false, pagina: 0, favoritos: false, vista: 'clips' };
 const POR_PAGINA = 30;
 function clipsVisibles() {
   const todos = clipsGuardados || [];
@@ -909,21 +909,123 @@ async function cargarClips() {
   if (clipsUI.carpeta && !clipsGuardados.some((x) => (x.juego || '') === clipsUI.carpeta)) clipsUI.carpeta = '';
   if (seccion === 'clips' || seccion === 'clips-ajustes' || seccion === 'almacenamiento' || (seccion === 'resumen' && !escribiendo())) pintar();
 }
+// ---------- Carpetas de la PC (como en el celular): elegir de cualquier carpeta qué editar, uno o varios juntos ----------
+const expl = { raices: null, id: '', sub: '', datos: null, error: '', buscar: '', tipo: 'todo', orden: 'nuevos', mostrar: 60, elegidos: new Map(), minis: new Map() }; // elegidos: "id|ruta" -> { id, ruta, nombre }
+const claveExpl = (id, x) => `${id}|${x.ruta}`;
+async function cargarExplorador() {
+  const { id, sub } = expl;
+  try {
+    expl.raices = await pedir('explorar:raices');
+    if (id && !expl.raices.some((r) => r.id === id)) { expl.id = ''; expl.sub = ''; }
+    const datos = expl.id ? await pedir('explorar:lista', { id: expl.id, sub: expl.sub }) : null;
+    if (id && (expl.id !== id || expl.sub !== sub)) { if (expl.id) return; } // ya se fue a otra carpeta
+    expl.datos = datos; expl.error = '';
+  } catch (er) { if (expl.id !== id || expl.sub !== sub) return; expl.datos = null; expl.error = er.message; }
+  if (seccion === 'clips' && clipsUI.vista === 'carpetas') pintarExplorador();
+}
+function entrarExpl(id, sub = '') { Object.assign(expl, { id, sub, datos: null, error: '', buscar: '', mostrar: 60 }); pintarExplorador(); cargarExplorador(); }
+const sinTildes = (t) => String(t).toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
+function pintarExplorador() { const caja = document.getElementById('explorador'); if (caja && !clipEditor) caja.replaceWith(explorador()); }
+async function editarElegidos(lista) {
+  const audio = esCancion(lista[0].nombre);
+  if (lista.some((x) => esCancion(x.nombre) !== audio)) { avisarGuardado('Elegí solo videos o solo canciones: no se pueden mezclar.'); return; }
+  try {
+    const abiertos = await pedir('explorar:editar', lista.map(({ id, ruta }) => ({ id, ruta })));
+    expl.elegidos.clear();
+    abrirEditor(abiertos[0], abiertos.slice(1));
+  } catch (er) { avisarGuardado(er.message); }
+}
+function pedirMinisExpl(id, lista) {
+  for (const x of lista) {
+    const k = `${claveExpl(id, x)}|${x.fecha}`;
+    if (esCancion(x.nombre) || expl.minis.has(k)) continue;
+    expl.minis.set(k, '');
+    pedir('explorar:miniatura', { id, ruta: x.ruta }).then((url) => {
+      if (!url) return;
+      expl.minis.set(k, url);
+      const img = [...document.querySelectorAll('#explorador img.miniatura')].find((i) => i.dataset.k === k);
+      if (img) { img.src = url; img.hidden = false; img.nextElementSibling.hidden = true; }
+    }).catch(() => {});
+  }
+}
+function explorador() {
+  const raiz = (expl.raices || []).find((r) => r.id === expl.id);
+  const caja = (...hijos) => h('div', { id: 'explorador', class: 'ancho explorador' }, hijos);
+  const sumarCarpeta = async () => {
+    try {
+      const ruta = await pedir('explorar:elegirCarpeta');
+      if (!ruta) return;
+      cfg.clips.carpetasMias = [...new Set([...(cfg.clips.carpetasMias || []), ruta])];
+      await pedir('cfg:guardar', cfg);
+      expl.raices = await pedir('explorar:raices');
+      const nueva = expl.raices.find((r) => r.id === `mia:${ruta}`);
+      if (nueva) entrarExpl(nueva.id); else pintarExplorador();
+    } catch (er) { avisarGuardado(er.message); }
+  };
+  const n = expl.elegidos.size;
+  const barra = n ? h('div', { class: 'ex-barra' },
+    h('b', {}, n === 1 ? '1 elegido' : `${n} elegidos`), h('span', { class: 'nota ex-nombres' }, [...expl.elegidos.values()].map((x) => x.nombre).join(' + ')),
+    boton('Quitar la selección', () => { expl.elegidos.clear(); pintarExplorador(); }, 'chico'),
+    boton(n === 1 ? 'Editar' : 'Editar juntos', () => editarElegidos([...expl.elegidos.values()]), 'chico principal')) : null;
+  if (!expl.id) {
+    if (!expl.raices) return caja(h('div', { class: 'vacio' }, expl.error || 'Buscando tus carpetas…'));
+    return caja(h('div', { class: 'ex-carpetas' }, expl.raices.map((r) => h('div', { class: 'ex-raiz' },
+      h('button', { type: 'button', class: 'ex-carpeta', title: r.ruta, onclick: () => entrarExpl(r.id) }, h('span', { html: icono('carpeta', 20) }), h('span', { class: 'ex-nombre' }, r.nombre, r.falta ? h('small', {}, 'No está conectada') : r.mia ? h('small', {}, r.ruta) : null)),
+      r.mia ? h('button', { type: 'button', class: 'icono-chico', title: 'Sacar de esta lista (no borra nada)', 'aria-label': `Sacar ${r.nombre} de la lista`, onclick: async () => { cfg.clips.carpetasMias = (cfg.clips.carpetasMias || []).filter((x) => x !== r.ruta); await pedir('cfg:guardar', cfg); cargarExplorador(); } }, '×') : null)),
+      h('button', { type: 'button', class: 'ex-carpeta ex-sumar', onclick: sumarCarpeta }, h('span', { html: icono('agregar', 20) }), h('span', { class: 'ex-nombre' }, 'Sumar otra carpeta…'))), barra);
+  }
+  const partes = expl.sub.split('/').filter(Boolean);
+  const camino = h('nav', { class: 'ex-camino', 'aria-label': 'Carpeta' },
+    h('button', { type: 'button', onclick: () => entrarExpl('') }, 'Carpetas'), h('span', {}, '›'),
+    h('button', { type: 'button', onclick: () => entrarExpl(expl.id) }, raiz ? raiz.nombre : '…'),
+    partes.flatMap((p, i) => [h('span', {}, '›'), h('button', { type: 'button', onclick: () => entrarExpl(expl.id, partes.slice(0, i + 1).join('/')) }, p)]));
+  if (expl.error) return caja(camino, h('div', { class: 'vacio' }, expl.error), barra);
+  if (!expl.datos) return caja(camino, h('div', { class: 'vacio' }, 'Cargando…'), barra);
+  const zona = h('div', {});
+  const pintarZona = () => {
+    const q = sinTildes(expl.buscar.trim());
+    const orden = { nuevos: (a, b) => b.fecha - a.fecha, viejos: (a, b) => a.fecha - b.fecha, nombre: (a, b) => a.nombre.localeCompare(b.nombre, 'es', { numeric: true, sensitivity: 'base' }), pesados: (a, b) => b.bytes - a.bytes }[expl.orden];
+    const carpetas = expl.datos.carpetas.filter((x) => !q || sinTildes(x.nombre).includes(q));
+    const archivos = expl.datos.archivos.filter((x) => (!q || sinTildes(x.nombre).includes(q)) && (expl.tipo === 'todo' || esCancion(x.nombre) === (expl.tipo === 'audio'))).sort(orden);
+    const vis = archivos.slice(0, expl.mostrar);
+    setTimeout(() => pedirMinisExpl(expl.id, vis), 0);
+    zona.replaceChildren(...[
+      carpetas.length ? h('div', { class: 'ex-carpetas' }, carpetas.map((x) => h('button', { type: 'button', class: 'ex-carpeta', onclick: () => entrarExpl(expl.id, x.ruta) }, h('span', { html: icono('carpeta', 18) }), h('span', { class: 'ex-nombre' }, x.nombre)))) : null,
+      vis.length ? h('div', { class: 'clips-lista' }, vis.map((x) => {
+        const k = claveExpl(expl.id, x); const mini = expl.minis.get(`${k}|${x.fecha}`); const elegido = expl.elegidos.has(k);
+        const item = { id: expl.id, ruta: x.ruta, nombre: x.nombre };
+        const abrir = () => editarElegidos([item]);
+        return h('div', { class: `clip-fila${elegido ? ' elegido' : ''}` },
+          h('button', { type: 'button', class: 'cuadro', 'aria-label': `Editar ${x.nombre}`, onclick: abrir },
+            h('img', { class: 'miniatura', alt: '', 'data-k': `${k}|${x.fecha}`, src: mini || undefined, hidden: !mini }), h('span', { class: 'sin-foto', hidden: !!mini, html: icono(esCancion(x.nombre) ? 'musica' : 'clip', 30) })),
+          h('div', { class: 'quien-espacio' }, h('div', { class: 'nombre-clip', title: x.nombre }, x.nombre), h('div', { class: 'nota' }, `${x.bytes >= 1e9 ? `${(x.bytes / 1e9).toFixed(1).replace('.', ',')} GB` : `${Math.max(1, Math.round(x.bytes / 1e6))} MB`} · ${new Date(x.fecha).toLocaleDateString('es-AR')}`)),
+          h('div', { class: 'acciones-clip' },
+            boton('Editar', abrir, 'chico'),
+            h('label', { class: 'casilla-texto ex-elegir' }, h('input', { type: 'checkbox', checked: elegido, 'aria-label': `Elegir ${x.nombre}`, onchange: (e) => { if (e.target.checked) expl.elegidos.set(k, item); else expl.elegidos.delete(k); const y = contenido.scrollTop; pintarExplorador(); contenido.scrollTop = y; } }), h('span', {}, 'Elegir'))));
+      })) : null,
+      archivos.length > vis.length ? h('div', { class: 'fila' }, boton(`Ver más (${archivos.length - vis.length})`, () => { expl.mostrar += 60; pintarZona(); }, 'chico')) : null,
+      !carpetas.length && !vis.length ? h('div', { class: 'vacio' }, q || expl.tipo !== 'todo' ? 'Nada coincide con la búsqueda o el filtro.' : 'Acá no hay videos ni canciones.') : null].filter(Boolean));
+  };
+  pintarZona();
+  return caja(camino,
+    h('div', { class: 'fila ex-filtros' },
+      h('input', { type: 'text', placeholder: 'Buscar en esta carpeta', 'aria-label': 'Buscar en esta carpeta', value: expl.buscar, oninput: (e) => { expl.buscar = e.target.value; expl.mostrar = 60; pintarZona(); } }),
+      segmentado(expl, 'tipo', [['todo', 'Todo'], ['video', 'Videos'], ['audio', 'Audio']], () => { expl.mostrar = 60; pintarZona(); }),
+      h('select', { 'aria-label': 'Ordenar por', onchange: (e) => { expl.orden = e.target.value; pintarZona(); } }, [['nuevos', 'Más nuevos'], ['viejos', 'Más viejos'], ['nombre', 'Nombre'], ['pesados', 'Más pesados']].map(([v, t]) => h('option', { value: v, selected: expl.orden === v }, t))),
+      botonIcono('actualizar', 'Actualizar', cargarExplorador)),
+    zona, barra);
+}
 // ---------- Editor de clips: renombrar y recortar ----------
 let clipEditor = null; // { archivo, base, ext, nodo } mientras se edita un clip (la pantalla no se repinta para no cortar el video)
 const tiempoTexto = (s) => { s = Math.max(0, Number(s) || 0); const m = Math.floor(s / 60); const r = s - m * 60; return `${m}:${r < 10 ? '0' : ''}${r.toFixed(1)}`; };
 const esCancion = (n) => /\.(mp3|m4a|aac|ogg|opus|wav|flac)$/i.test(n || '');
 const videosGuardados = () => (clipsGuardados || []).filter((x) => !x.audio && !x.afuera); // los de la carpeta de clips (Inicio y Almacenamiento)
-// Una canción o un video que no está ni en Clips ni en Descargas.
-async function abrirOtroArchivo() {
-  try { const x = await pedir('clips:elegirArchivo'); if (x) abrirEditor(x); } catch (er) { avisarGuardado(er.message); }
-}
-function abrirEditor(x) {
+function abrirEditor(x, juntoCon = []) {
   const m = /^(.*?)(\.[^.]+)?$/.exec(x.nombre);
-  clipEditor = { archivo: x.archivo, base: m[1], ext: m[2] || '.mp4', nodo: null, favorito: !!x.favorito, audio: esCancion(x.nombre) };
+  clipEditor = { archivo: x.archivo, base: m[1], ext: m[2] || '.mp4', nodo: null, favorito: !!x.favorito, audio: esCancion(x.nombre), juntoCon };
   pintar(true);
 }
-function cerrarEditor() { if (document.body.classList.contains('con-cine')) { document.body.classList.remove('con-cine'); pedir('ventana:pantallaCompleta', false).catch(() => {}); } clipEditor = null; pintar(true); cargarClips(); }
+function cerrarEditor() { if (document.body.classList.contains('con-cine')) { document.body.classList.remove('con-cine'); pedir('ventana:pantallaCompleta', false).catch(() => {}); } clipEditor = null; pintar(true); cargarClips(); if (clipsUI.vista === 'carpetas') cargarExplorador(); }
 // Un pedazo copiado en el editor: se puede pegar en el mismo clip o en otro.
 let portapapelesClip = null;
 function editorDeClip() {
@@ -1422,15 +1524,20 @@ function editorDeClip() {
   const copiar = () => { portapapelesClip = { ...E.tramos[E.sel] }; decir(`Copiado ${E.tramos.length > 1 ? `el pedazo ${E.sel + 1}` : 'el pedazo'} (${tiempoTexto(E.tramos[E.sel].hasta - E.tramos[E.sel].desde)}). Pegalo acá o en otro clip (Ctrl+V).`, 'bien'); pintarEdicion(); };
   const sePuedePegar = () => portapapelesClip && esCancion(portapapelesClip.fuente) === ed.audio; // canciones con canciones, videos con videos
   const pegar = () => { if (!sePuedePegar()) return; ordenar(() => { E.tramos.splice(E.sel + 1, 0, { ...portapapelesClip }); E.sel += 1; }); elegirPedazo(E.sel); };
-  const sumarClip = (archivo) => {
-    const x = (clipsGuardados || []).find((c) => c.archivo === archivo);
-    if (!x) return;
-    pedir('clips:medidas', archivo).then((md) => {
+  // Suma al final uno o varios archivos (de Clips o de cualquier carpeta elegida).
+  const sumarClips = async (archivos) => {
+    if (!archivos.length) return false;
+    ocupado(true);
+    try {
+      const nuevos = [];
+      for (const archivo of archivos) nuevos.push({ fuente: archivo, desde: 0, hasta: Math.max(0.5, (await pedir('clips:medidas', archivo)).duracion || 1), velocidad: 1, mudo: false });
       guardarPaso();
-      ordenar(() => { E.tramos.push({ fuente: archivo, desde: 0, hasta: Math.max(0.5, md.duracion || 1), velocidad: 1, mudo: false }); });
-      elegirPedazo(E.tramos.length - 1);
-      decir(`Sumé "${nombreDe(archivo)}" al final: recortalo con las manijas.`, 'bien');
-    }).catch((er) => decir(er.message, 'mal'));
+      ordenar(() => { E.tramos.push(...nuevos); });
+      await elegirPedazo(E.tramos.length - nuevos.length);
+      decir(nuevos.length === 1 ? `Sumé "${nombreDe(archivos[0])}" al final: recortalo con las manijas.` : `Sumé ${nuevos.length} al final. Tocá cada pedazo para recortarlo o moverlo.`, 'bien');
+      ocupado(false);
+      return true;
+    } catch (er) { decir(er.message, 'mal'); ocupado(false); return false; }
   };
   new ResizeObserver(() => { pintarMascara(); pintarCapas(); }).observe(video);
   video.addEventListener('loadedmetadata', () => { pintarMascara(); pintarCapas(); });
@@ -1447,7 +1554,7 @@ function editorDeClip() {
     const nTextos = E.capas.filter((c) => c.tipo === 'texto').length; const nCuadros = E.capas.length - nTextos;
     const resumenEd = [varios ? `${E.tramos.length} pedazos` : '', E.tramos.some((y) => y.velocidad !== 1) ? 'velocidad' : '', E.tramos.some((y) => y.mudo) ? 'sin sonido' : '', E.formato !== 'original' ? (E.formato === 'libre' ? 'recortado' : E.formato) : '',
       nTextos ? `${nTextos} ${nTextos === 1 ? 'texto' : 'textos'}` : '', nCuadros ? `${nCuadros} ${nCuadros === 1 ? 'recuadro' : 'recuadros'}` : '', E.fundido ? 'fundido' : ''].filter(Boolean).join(' · ');
-    const otros = (clipsGuardados || []).filter((c) => c.archivo !== ed.archivo && (ed.audio ? !!c.audio : /\.(mp4|webm|mkv|mov)$/i.test(c.archivo || c.nombre || ''))).slice(0, 80);
+    const otros = (clipsGuardados || []).filter((c) => c.archivo !== ed.archivo && (ed.audio ? !!c.audio : /\.(mp4|webm|mkv|mov|m4v|avi)$/i.test(c.archivo || c.nombre || ''))).slice(0, 80);
     const total = largoTotal();
     const sumarCapa = (c) => { guardarPaso(); E.capas.push({ desde: 0, hasta: total, ...c }); capaSel = E.capas.length - 1; refrescar(); pintarEdicion(); };
     const c = E.capas[capaSel];
@@ -1478,8 +1585,8 @@ function editorDeClip() {
         h('div', { class: 'fila' },
           h('span', { class: 'et' }, varios ? `Pedazos (elegí uno para recortarlo, moverlo o cambiarle la velocidad)` : 'Pedazos'),
           h('span', { style: 'flex:1' }),
-          otros.length ? h('select', { class: 'chico', 'aria-label': ed.audio ? 'Sumar otra canción al final' : 'Sumar otro clip al final', onchange: (e) => { const v = e.target.value; e.target.value = ''; if (v) sumarClip(v); } },
-            h('option', { value: '' }, ed.audio ? '+ Sumar otra canción' : '+ Sumar otro clip'), otros.map((y) => h('option', { value: y.archivo }, y.nombre || nombreDe(y.archivo)))) : null),
+          h('select', { class: 'chico', 'aria-label': ed.audio ? 'Sumar otra canción al final' : 'Sumar otro clip al final', onchange: (e) => { const v = e.target.value; e.target.value = ''; if (v === 'otra') pedir('clips:elegirArchivos', ed.audio ? 'audio' : 'video').then((l) => sumarClips(l.map((x) => x.archivo))).catch((er) => decir(er.message, 'mal')); else if (v) sumarClips([v]); } },
+            h('option', { value: '' }, ed.audio ? '+ Sumar otra canción' : '+ Sumar otro clip'), h('option', { value: 'otra' }, 'De otra carpeta…'), otros.map((y) => h('option', { value: y.archivo }, y.nombre || nombreDe(y.archivo))))),
         varios ? tiras : h('p', { class: 'nota' }, ed.audio ? 'La canción es un solo pedazo. Con "Cortar acá" (arriba, o la tecla S) la partís donde está sonando para sacar o repetir partes.' : 'Todo el clip es un solo pedazo. Con "Cortar acá" (arriba, o la tecla S) lo partís donde está el video para sacar o repetir partes.'),
         h('div', { class: 'fila' },
           boton('Duplicar', () => { guardarPaso(); portapapelesClip = { ...E.tramos[E.sel] }; pegar(); }, 'chico'),
@@ -1621,7 +1728,7 @@ function editorDeClip() {
     h('p', { class: 'nota editor-atajos' }, 'Espacio: reproducir · S: cortar · Ctrl+Z: deshacer · Ctrl+C / Ctrl+V: copiar y pegar · Supr: borrar' + (ed.audio ? '' : ' · F: pantalla completa'),
       botonInfo(`Arrastrá las manijas para elegir el recorte; tocá la línea para moverte. En "Edición": cortar en pedazos, copiar y pegar, velocidad${ed.audio ? ' y fundido' : ', textos y recuadros'}. "Guardar" reemplaza el original (con Deshacer); en la flechita está "Guardar una copia".`)));
   refrescar();
-  cargar(false).catch((er) => decir(er.message, 'mal'));
+  cargar(false).then(async () => { if (ed.juntoCon.length) { const l = ed.juntoCon; ed.juntoCon = []; if (!await sumarClips(l.map((x) => x.archivo))) return; await elegirPedazo(0); decir(`Junté ${l.length + 1} en orden. Tocá cada pedazo para recortarlo o moverlo.`, 'bien'); } }).catch((er) => decir(er.message, 'mal'));
   return ed.nodo;
 }
 
@@ -1719,7 +1826,6 @@ function listaDeClips() {
     h('datalist', { id: 'contactos-clips' }, nombres.map((n) => h('option', { value: n }))),
     h('div', { class: 'clips-barra' }, (clipsGuardados || []).length ? filtros : null,
       h('label', { class: 'nota enviar-a', title: 'Contacto o grupo de WhatsApp para "Enviar"' }, h('span', { html: icono('whatsapp', 15) }), destino),
-      boton('Abrir otro archivo…', abrirOtroArchivo, 'chico'),
       botonIcono('actualizar', 'Actualizar', cargarClips)),
     hechos.length ? h('div', { class: 'clips-lista' }, hechos) : h('div', { class: 'vacio' }, (clipsGuardados || []).length ? 'No hay nada en esa carpeta.' : 'Todavía no hay nada. Los clips que guardes y lo que descargues aparecen acá.'),
     paginador);
@@ -2591,7 +2697,8 @@ const secciones = {
       h('h1', {}, 'Clips'),
       cfg.clips.activo ? null : h('p', { class: 'bajada' }, 'La repetición instantánea está apagada.'),
       controlesDeClips(),
-      ...ultimos,
+      h('div', { class: 'fila clips-vista' }, segmentado(clipsUI, 'vista', [['clips', 'Tus clips y descargas'], ['carpetas', 'Carpetas de la PC']], () => { pintar(); if (clipsUI.vista === 'carpetas') cargarExplorador(); })),
+      ...(clipsUI.vista === 'carpetas' ? [explorador()] : ultimos.slice(1)),
     ];
   },
   'clips-ajustes'() {
@@ -3360,31 +3467,57 @@ const secciones = {
   descargas() {
     if (!descargasEstado) { cargarDescargas(); return [h('h1', {}, 'Descargas'), h('p', { class: 'bajada' }, 'Buscando yt-dlp…')]; }
     cfg.descargas = cfg.descargas || { carpeta: '', ytdlp: '', calidad: '1080', cookies: '' };
-    const d = cfg.descargas;
+    const d = Object.assign(cfg.descargas, { formato: cfg.descargas.formato || 'mp4', formatoAudio: cfg.descargas.formatoAudio || 'mp3', calidadAudio: cfg.descargas.calidadAudio || 'mejor', calidad: cfg.descargas.calidad || '1080' });
     const e = descargasEstado;
     const hace = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'recién' : m < 60 ? `hace ${m} min` : `hace ${Math.round(m / 60)} h`; };
-    const pedirDescarga = async (modo) => {
-      try { avisarGuardado(await pedir('descargas:iniciar', { modo, url: descargasUI.enlace.trim() })); await cargarDescargas(); } catch (er) { avisarGuardado(er.message); }
+    const audio = d.modo === 'audio';
+    const alCelular = d.destino === 'celular';
+    const repintar = () => { guardar(); pintar(); };
+    const bajar = async (o) => {
+      try {
+        avisarGuardado(o.celular ? await pedir('descargas:alCelular', { modo: o.modo, url: o.url }) : await pedir('descargas:iniciar', o));
+        descargasUI.enlace = ''; descargasUI.usado = o.url; await cargarDescargas(); pintar();
+      } catch (er) { avisarGuardado(er.message); }
     };
-    const fila = (x) => h('div', { class: 'nv-fila' },
+    const descargar = () => bajar({ url: descargasUI.enlace.trim(), modo: audio ? 'audio' : 'video', calidad: d.calidad, formato: audio ? d.formatoAudio : d.formato, calidadAudio: d.calidadAudio, tapa: !!d.tapa, celular: alCelular });
+    const queEs = (x) => (x.modo === 'audio'
+      ? ['Audio', x.formato === 'original' ? 'sin convertir' : String(x.formato || 'mp3').toUpperCase(), ['mp3', 'm4a'].includes(x.formato) && x.calidadAudio !== 'mejor' ? `${x.calidadAudio} kbps` : '']
+      : ['Video', String(x.formato || 'mp4').toUpperCase(), x.calidad === 'mejor' ? 'la mejor calidad' : `hasta ${x.calidad}p`]).filter(Boolean).join(' · ');
+    const estadoDe = (x) => (x.estado === 'bajando' ? `bajando${x.pct ? ` ${x.pct} %` : '…'}` : x.estado === 'espera' ? 'esperando su turno' : x.estado === 'error' ? `no se pudo: ${x.error}` : hace(x.cuando));
+    const cancelar = async () => { try { avisarGuardado(await pedir('descargas:cancelar')); await cargarDescargas(); } catch (er) { avisarGuardado(er.message); } };
+    const fila = (x) => h('div', { class: `nv-fila dl-fila${x.estado === 'error' ? ' mal' : ''}` },
+      h('span', { class: 'dl-ic', html: icono(x.modo === 'audio' ? 'musica' : 'clip', 20) }),
       h('div', { class: 'nv-datos' },
         h('b', {}, x.nombre || x.url),
-        h('span', { class: 'ayuda' }, x.estado === 'bajando' ? `${x.modo === 'audio' ? 'Audio' : 'Video'} · bajando${x.pct ? ` ${x.pct} %` : '…'}` : x.estado === 'espera' ? `${x.modo === 'audio' ? 'Audio' : 'Video'} · esperando su turno` : x.estado === 'error' ? `No se pudo: ${x.error}` : `${x.modo === 'audio' ? 'Audio (mp3)' : 'Video'} · ${hace(x.cuando)}`)),
-      x.estado === 'listo' && x.archivo ? h('div', { class: 'fila' },
-        x.para === 'celular' ? null : boton('Recortar', () => { irA('clips'); abrirEditor({ archivo: x.archivo, nombre: x.archivo.split(/[\\/]/).pop() }); }, 'chico'),
-        boton('Abrir', () => pedir('descargas:abrir', x.archivo).catch((er) => avisarGuardado(er.message)), 'chico'),
-        boton('En la carpeta', () => pedir('descargas:mostrar', x.archivo).catch((er) => avisarGuardado(er.message)), 'chico')) : null);
+        h('span', { class: 'ayuda' }, `${queEs(x)} · ${estadoDe(x)}`),
+        x.estado === 'bajando' ? h('div', { class: 'progreso fino' }, h('i', { style: `width:${x.pct || 0}%` })) : null),
+      h('div', { class: 'fila' },
+        x.estado === 'listo' && x.archivo ? [
+          x.para === 'celular' ? null : boton('Recortar', () => { irA('clips'); abrirEditor({ archivo: x.archivo, nombre: x.archivo.split(/[\\/]/).pop() }); }, 'chico'),
+          boton('Abrir', () => pedir('descargas:abrir', x.archivo).catch((er) => avisarGuardado(er.message)), 'chico'),
+          botonIcono('carpeta', 'Mostrar en la carpeta', () => pedir('descargas:mostrar', x.archivo).catch((er) => avisarGuardado(er.message)))] : null,
+        x.estado === 'bajando' ? boton('Cancelar', cancelar, 'chico') : null,
+        x.estado === 'error' && x.para !== 'celular' ? boton('Reintentar', () => bajar({ url: x.url.startsWith('http') ? x.url : '', modo: x.modo, calidad: x.calidad, formato: x.formato, calidadAudio: x.calidadAudio, tapa: x.tapa }), 'chico') : null));
+    const opcionDl = (nombre, control) => h('div', { class: 'dl-opcion' }, h('span', { class: 'et' }, nombre), control);
+    const enlace = h('input', { type: 'text', id: 'dl-enlace', placeholder: 'Pegá un link, o dejalo vacío para bajar lo que tenés abierto en el navegador', value: descargasUI.enlace, 'aria-label': 'Link para descargar', oninput: (ev) => { descargasUI.enlace = ev.target.value; }, onkeydown: (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); descargar(); } } });
+    const pasaMp4 = !audio && !alCelular && d.formato === 'mp4' && (d.calidad === 'mejor' || Number(d.calidad) > 1080);
     const hechas = [...(e.activa ? [e.activa] : []), ...(e.enCola || []), ...(e.historial || [])];
     return [
       h('h1', {}, 'Descargas'),
-      h('p', { class: 'bajada' }, 'Con yt-dlp, Jarvis baja el video (o solo el audio en mp3) de lo que estás mirando en el navegador. Decile "descargá este video" o "descargá el audio de este video" con el navegador al frente (si no encuentra la pestaña, usa el link que tengas copiado). Se guardan en la carpeta Descargas, junto a tus clips; los audios, en Descargas\\Audio. Todo aparece también en Clips, para recortarlo.'),
-      
-      h('div', { class: 'fila' },
-        h('input', { type: 'text', placeholder: 'Pegá el link del video (vacío = el de tu navegador o el que copiaste)', value: descargasUI.enlace, style: 'flex:1;min-width:240px', 'aria-label': 'Link del video', oninput: (ev) => { descargasUI.enlace = ev.target.value; } }),
-        boton('Descargar video', () => pedirDescarga('video'), 'principal'),
-        boton('Solo el audio', () => pedirDescarga('audio'), 'chico'),
-        boton('Al celular', async () => { try { avisarGuardado(await pedir('descargas:alCelular', { modo: 'video', url: descargasUI.enlace.trim() })); } catch (er) { avisarGuardado(er.message); } }, 'chico'),
-        e.activa || (e.enCola || []).length ? boton('Cancelar', async () => { try { avisarGuardado(await pedir('descargas:cancelar')); await cargarDescargas(); } catch (er) { avisarGuardado(er.message); } }, 'chico') : null),
+      h('p', { class: 'bajada' }, 'Baja videos y canciones de YouTube, Instagram, TikTok, X y muchos sitios más. También por voz: "descargá este video" o "descargá el audio de este video" con el navegador al frente. Se guardan en la carpeta Descargas, junto a tus clips (los audios, en Descargas\\Audio), y aparecen en Clips para recortarlos.'),
+      h('section', { class: 'dl-caja' },
+        h('div', { class: 'dl-link' }, enlace, h('button', { type: 'button', class: 'boton principal dl-bajar', onclick: descargar, html: `${icono('bajar', 18)}<span>Descargar</span>` })),
+        h('div', { class: 'dl-opciones' },
+          opcionDl('Qué', segmentado(d, 'modo', [['video', 'Video'], ['audio', 'Solo el audio']], repintar, { porDefecto: 'video' })),
+          opcionDl('Dónde', segmentado(d, 'destino', [['pc', 'En la PC'], ['celular', 'Al celular']], repintar, { porDefecto: 'pc' })),
+          alCelular ? null : audio ? opcionDl('Formato', segmentado(d, 'formatoAudio', [['mp3', 'MP3'], ['m4a', 'M4A'], ['wav', 'WAV'], ['original', 'Sin convertir']], repintar, { porDefecto: 'mp3' }))
+            : opcionDl('Formato', segmentado(d, 'formato', [['mp4', 'MP4'], ['mkv', 'MKV'], ['webm', 'WebM']], repintar, { porDefecto: 'mp4' })),
+          alCelular ? null : !audio ? opcionDl('Calidad', segmentado(d, 'calidad', [['mejor', 'La mejor'], ['2160', '4K'], ['1440', '1440p'], ['1080', '1080p'], ['720', '720p'], ['480', '480p'], ['360', '360p']], repintar, { porDefecto: '1080' }))
+            : ['mp3', 'm4a', undefined].includes(d.formatoAudio) ? opcionDl('Calidad', segmentado(d, 'calidadAudio', [['mejor', 'La mejor'], ['192', '192 kbps'], ['128', '128 kbps']], repintar, { porDefecto: 'mejor' })) : null,
+          audio && !alCelular && d.formatoAudio !== 'wav' ? opcionDl('Extras', h('label', { class: 'casilla-texto' }, h('input', { type: 'checkbox', checked: !!d.tapa, onchange: (ev) => { d.tapa = ev.target.checked; guardar(); } }), h('span', {}, 'Con la tapa, el título y el artista'))) : null),
+        alCelular ? h('p', { class: 'nota' }, 'Lo baja el propio celular, en MP4 o MP3, apenas se conecte.')
+          : pasaMp4 ? h('p', { class: 'nota' }, 'Arriba de 1080p, algunos editores (After Effects, Premiere) no abren el MP4.')
+            : !audio && d.calidad !== 'mejor' ? h('p', { class: 'nota' }, 'Si el video no llega a esa calidad, baja la más alta que tenga.') : null),
       hechas.length ? h('div', { class: 'nv-lista' }, hechas.map(fila)) : h('p', { class: 'ayuda' }, 'Todavía no descargaste nada.'),
       h('div', { class: 'fila', style: 'margin-top:10px' },
         boton('Abrir la carpeta', () => pedir('descargas:carpeta').catch((er) => avisarGuardado(er.message)), 'chico'),
@@ -3406,8 +3539,7 @@ const secciones = {
             descargasUI.bajando = false; pintar();
           }, 'chico')],
       e.ytdlp ? 'Si ya lo tenés instalado (WinGet, scoop o suelto) lo encuentra solo; si no, indicá abajo dónde está.' : 'Instalalo vos (por ejemplo con "winget install yt-dlp") o dejá que Jarvis baje el programa oficial a su carpeta de datos.'),
-      campo('Calidad del video', segmentado(d, 'calidad', [['mejor', 'La mejor'], ['1080', '1080p MP4'], ['720', '720p MP4']], guardar, { porDefecto: '1080' }),
-        'Es lo que usa "descargá este video" si no decís otra ("en 720", "en la mejor calidad"). 1080p y 720p son las mismas opciones de tu archivo de comandos.'),
+      h('p', { class: 'ayuda' }, 'El formato y la calidad que elijas arriba también valen cuando lo pedís por voz, salvo que digas otra: "en 720", "en 4K".'),
       h('h2', {}, 'Avanzado'),
       campo('Carpeta propia', texto(d, 'carpeta', guardar, { placeholder: 'Vacío = "Descargas" dentro de la carpeta de clips' }), `Ahora se guarda en: ${e.carpeta || 'la carpeta de clips'}`),
       campo('Ruta de yt-dlp', texto(d, 'ytdlp', () => { guardar(); setTimeout(async () => { try { descargasEstado = { ...descargasEstado, ...(await pedir('descargas:buscar')) }; pintar(); } catch {} }, 600); }, { placeholder: 'Vacío = buscarlo solo' }), 'Solo si lo tenés en un lugar raro (por ejemplo D:\\Apps\\J\\Videos\\yt-dlp.exe).'),
@@ -4534,7 +4666,7 @@ function irA(hoja) {
   history.replaceState(null, '', `#${seccion}`);
   contenido.scrollTop = 0;
   pintar();
-  if (seccion === 'clips' || seccion === 'clips-ajustes') { nombresFilas = null; refrescarClips(); cargarClips(); }
+  if (seccion === 'clips' || seccion === 'clips-ajustes') { nombresFilas = null; refrescarClips(); cargarClips(); if (clipsUI.vista === 'carpetas') cargarExplorador(); }
   if (seccion === 'resumen') { cargarAvisosSistema(); inicioDatos.t = 0; cargarInicioPC(); if (!clipsGuardados) cargarClips(); }
   if (seccion === 'servicios') cargarAvisosSistema();
   clearInterval(relojEstadoPc);
@@ -4546,7 +4678,11 @@ function irA(hoja) {
   if (seccion === 'calendario') cargarCalendarios();
   if (seccion === 'notificaciones') cargarAvisos();
   if (seccion === 'notasvoz') cargarNotasVoz();
-  if (seccion === 'descargas') cargarDescargas();
+  if (seccion === 'descargas') {
+    cargarDescargas();
+    // Un link recién copiado aparece solo, como en el celular (una vez usado, no vuelve).
+    if (!descargasUI.enlace) pedir('descargas:copiado').then((l) => { if (l && l !== descargasUI.usado && !descargasUI.enlace) { descargasUI.enlace = l; const c = document.getElementById('dl-enlace'); if (c && !c.value) c.value = l; } }).catch(() => {});
+  }
   if (seccion === 'voz') { if (vp.sel) cargarVoz(); else cargarVoces(); }
   if (seccion === 'conexion') pedir('conexion:estado').then((x) => { estadoConexion = x; if (cfg && cfg.conexion && x) cfg.conexion.manual = !!x.manual; if (seccion === 'conexion') pintar(); }).catch(() => {});
   if (seccion === 'agenda') cargarAgendaCargada();

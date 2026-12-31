@@ -4,11 +4,19 @@ Cada Release de GitHub toma de acá la sección de su versión. Al subir de vers
 
 ## 1.1.27
 
+**Descargas en la PC**
+- **Pantalla nueva**: el link arriba, con el que tengas copiado ya puesto, y abajo las opciones.
+- **Elegís formato y calidad**: video en MP4, MKV o WebM, desde 360p hasta 4K; o solo el audio en MP3, M4A, WAV o el original, con la tapa y los datos de la canción si querés.
+- Elegís también si queda en la PC o va al celular. Jarvis se acuerda de lo último que usaste, también cuando lo pedís por voz.
+- Cada descarga muestra su avance y se puede cancelar o reintentar. Si el archivo ya existe, no lo pisa.
+- Arreglado: pedir una descarga con el link copiado decía que no lo encontraba.
+
 **Clips**
+- **Carpetas de la PC**: recorré Videos, Música, Escritorio, Descargas o la carpeta que sumes, y editá cualquier video o canción.
+- **Juntá clips de distintas carpetas**: elegí varios y tocá "Editar juntos", o sumá otro desde el editor. Los originales no se tocan.
 - **Las canciones y audios que descargás aparecen en Clips y se recortan ahí**: elegís la parte sobre la forma de onda, podés sacar un pedazo del medio, cambiar la velocidad o hacer que empiece y termine de a poco.
-- El recorte simple de MP3, M4A, AAC y WAV no vuelve a comprimir: suena igual que el original. "Guardar" se puede deshacer y "Guardar una copia" deja las dos.
-- **"Abrir otro archivo…"**: recortá una canción o un video de cualquier carpeta, por ejemplo lo que bajaste con el navegador.
-- En Descargas, cada archivo terminado tiene su botón "Recortar". Si pusiste la carpeta de Descargas en otro lado, también se ve en Clips.
+- El recorte simple de MP3, M4A, AAC y WAV no vuelve a comprimir: suena igual que el original.
+- En Descargas, cada archivo terminado tiene su botón "Recortar".
 - Por WhatsApp, las canciones se mandan como audio.
 
 ## 1.1.26

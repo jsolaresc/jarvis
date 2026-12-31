@@ -74,8 +74,9 @@ const CONFIG_DEFECTO = {
   // Notas de voz (grabadora del panel): se guardan en "Notas de voz" dentro de la carpeta de clips (o en `carpeta`, si se elige otra).
   // formato: 'm4a' (se convierte con ffmpeg si está instalado) o 'wav'.
   notasVoz: { carpeta: '', formato: 'm4a' },
-  // Descargas con yt-dlp ("descargá este video"). carpeta vacía = "Descargas" junto a los clips; ytdlp vacío = buscarlo solo; calidad: 'mejor' | '1080' | '720'.
-  descargas: { carpeta: '', ytdlp: '', calidad: '1080', cookies: '' },
+  // Descargas con yt-dlp ("descargá este video"). carpeta vacía = "Descargas" junto a los clips; ytdlp vacío = buscarlo solo; calidad: 'mejor' | '2160' … '360'.
+  // Lo último que se eligió en Descargas también vale por voz. formato: mp4 | mkv | webm; formatoAudio: mp3 | m4a | wav | original; calidadAudio: mejor | 192 | 128.
+  descargas: { carpeta: '', ytdlp: '', calidad: '1080', cookies: '', modo: 'video', destino: 'pc', formato: 'mp4', formatoAudio: 'mp3', calidadAudio: 'mejor', tapa: false },
   // Repetición instantánea (clips): mientras está activa, Jarvis guarda en un buffer los últimos segundos de la pantalla
   // (con el sonido de Windows y/o el micrófono) y con un atajo, una orden de voz o un botón los guarda en un video.
   // Solo corre en los modos que la tienen habilitada (Ajustes → Modos). calidad: '480p' | '720p' | '1080p' | '1440p'. audioKbps: 96 | 128 | 192.
@@ -84,6 +85,7 @@ const CONFIG_DEFECTO = {
     activo: false, segundos: 90, calidad: '720p', fps: 30, sistema: true, microfono: true, volumenMic: 1, volumenSistema: 0.8, audioKbps: 128,
     carpeta: '', porJuego: true, sinJuego: 'Varios', atajo: 'Alt+F10', pantalla: 0,
     grabarPantalla: 'principal', // qué pantalla graba el botón "Pantalla": 'principal' | 'preguntar' | número de pantalla (1, 2, ...)
+    carpetasMias: [], // carpetas sumadas en Clips → Carpetas de la PC
     nombres: {}, // { 'proceso': 'Nombre del juego' }: cómo se llama la carpeta de cada programa
     enviarA: '', // a quién va "enviar el último clip" si no se dice
     sinJarvis: true, // los clips no muestran a Jarvis (el notch y Ajustes se ocultan de la captura) ni se escucha tu voz hablándole ni la suya

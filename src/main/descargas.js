@@ -92,7 +92,7 @@ async function enlaceDeLoQueMira(dado) {
   const pestana = String((r && typeof r === 'object' ? r.url : r) || '').trim();
   const nota = r && typeof r === 'object' && r.nota ? ` (${r.nota})` : '';
   if (ES_ENLACE.test(pestana)) return pestana;
-  const texto = String(portapapeles() || '');
+  const texto = String((await portapapeles()) || '');
   const copiado = enlaceDeTexto(texto);
   if (copiado) return copiado;
   const porTitulo = r && typeof r === 'object' ? buscarPorTitulo(r.titulo) : '';
@@ -107,7 +107,7 @@ let activa = null;
 let historial = []; // más nueva primero, hasta 15
 let proceso = null;
 let numero = 0;
-const publico = (d) => ({ id: d.id, url: d.url, modo: d.modo, calidad: d.calidad, estado: d.estado, pct: d.pct, nombre: d.nombre, archivo: d.archivo, error: d.error, cuando: d.cuando, para: d.para || 'pc' });
+const publico = (d) => ({ id: d.id, url: d.url, modo: d.modo, calidad: d.calidad, formato: d.formato, calidadAudio: d.calidadAudio, tapa: d.tapa, estado: d.estado, pct: d.pct, nombre: d.nombre, archivo: d.archivo, error: d.error, cuando: d.cuando, para: d.para || 'pc' });
 // Una descarga por su número (la que baja, las de la fila o las últimas terminadas).
 function buscar(id) {
   const d = [activa, ...cola, ...historial].find((x) => x && x.id === Number(id));
@@ -117,29 +117,62 @@ function estado() {
   return { activa: activa ? publico(activa) : null, enCola: cola.map(publico), historial: historial.map(publico), carpeta: (() => { try { return carpetaDestino(); } catch { return ''; } })() };
 }
 
-// Los formatos salen de los comandos que ya usaba el usuario. "-S vcodec:h264,acodec:m4a": entre los que entran, se prefiere
-// H.264 con audio AAC, que abre cualquier editor (After Effects, Premiere); un MP4 en AV1 o VP9 no se puede importar.
-const COMPATIBLE = ['-S', 'vcodec:h264,res,acodec:m4a'];
-const FORMATOS = {
-  mejor: ['-f', 'bv*+ba/b', '-S', 'res,vcodec:h264,acodec:m4a', '--merge-output-format', 'mp4'],
-  1080: ['-f', 'bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4] / bv*[height<=1080]+ba/b[height<=1080] / bv*+ba/b', ...COMPATIBLE, '--merge-output-format', 'mp4'],
-  720: ['-f', 'bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4] / bv*[height<=720]+ba/b[height<=720] / bv*+ba/b', ...COMPATIBLE, '--merge-output-format', 'mp4'],
-};
-const CALIDADES = Object.keys(FORMATOS);
+// MP4: hasta 1080p se prefiere H.264 con audio AAC, que abre cualquier editor (After Effects, Premiere); un MP4 en AV1 o VP9
+// no se puede importar. Arriba de 1080p casi no hay H.264, así que manda la resolución. MKV y WebM llevan lo de mejor calidad.
+const ALTURAS = ['2160', '1440', '1080', '720', '480', '360'];
+const CALIDADES = ['mejor', ...ALTURAS];
+const FORMATOS_VIDEO = ['mp4', 'mkv', 'webm'];
+const FORMATOS_AUDIO = ['mp3', 'm4a', 'wav', 'original']; // original = sin convertir (lo que tenga el sitio)
+const CALIDADES_AUDIO = ['mejor', '192', '128'];
+function argumentosDeVideo(calidad, formato) {
+  const h = ALTURAS.includes(calidad) ? `[height<=${calidad}]` : '';
+  const respaldo = h ? ' / bv*+ba/b' : '';
+  if (formato === 'mkv') return ['-f', `bv*${h}+ba/b${h}${respaldo}`, '--merge-output-format', 'mkv', '--remux-video', 'mkv'];
+  if (formato === 'webm') return ['-f', `bv*${h}[ext=webm]+ba[ext=webm]/b${h}[ext=webm] / bv*${h}+ba/b${h}${respaldo}`, '--merge-output-format', 'webm/mkv'];
+  if (!h || Number(calidad) > 1080) return ['-f', `bv*${h}+ba/b${h}${respaldo}`, '-S', 'res,vcodec:h264,acodec:m4a', '--merge-output-format', 'mp4'];
+  return ['-f', `bv*${h}[ext=mp4]+ba[ext=m4a]/b${h}[ext=mp4] / bv*${h}+ba/b${h}${respaldo}`, '-S', 'vcodec:h264,res,acodec:m4a', '--merge-output-format', 'mp4'];
+}
+function argumentosDeAudio(d, ffmpeg) {
+  const formato = d.formato === 'original' ? 'best' : FORMATOS_AUDIO.includes(d.formato) ? d.formato : 'mp3';
+  const a = ['-x', '--audio-format', formato, '--audio-quality', ['192', '128'].includes(String(d.calidadAudio)) ? `${d.calidadAudio}K` : '0'];
+  if (d.tapa && ffmpeg && formato !== 'wav') a.push('--embed-metadata', '--embed-thumbnail', '--convert-thumbnails', 'jpg');
+  return a;
+}
+const EN_CURSO = '.jarvis-bajando-'; // cada descarga trabaja en su carpetita: lo que está a medias no se ve en Clips
+const opcion = (lista, ...valores) => valores.map((v) => String(v || '')).find((v) => lista.includes(v)) || lista[0];
 
 function argumentos(d, carpeta, ffmpeg) {
   // Los audios van a su propia subcarpeta: si no, bajar el audio de un video ya descargado (mismo nombre) le borraría el video (yt-dlp -x borra el original).
   const destino = d.modo === 'audio' ? path.join(carpeta, 'Audio') : carpeta;
   fs.mkdirSync(destino, { recursive: true });
-  const salida = path.join(destino, '%(title).150B [%(id)s].%(ext)s');
+  const salida = path.join(destino, ...(d.trabajo ? [d.trabajo] : []), '%(title).150B [%(id)s].%(ext)s');
   const a = ['--no-playlist', '--windows-filenames', '--newline', '--no-colors', '--no-mtime', '--encoding', 'utf-8', '-o', salida, '--print', 'after_move:JARVIS-ARCHIVO:%(filepath)s', '--print', 'after_move:JARVIS-ID:%(id)s', '--no-quiet', '--progress'];
   if (ffmpeg) a.push('--ffmpeg-location', ffmpeg);
   const galletas = String(cfg().cookies || '').trim();
   if (galletas && existe(galletas)) a.push('--cookies', galletas);
-  if (d.modo === 'audio') a.push('-x', '--audio-format', 'mp3', '--audio-quality', '0');
-  else a.push(...FORMATOS[d.calidad]);
+  a.push(...(d.modo === 'audio' ? argumentosDeAudio(d, ffmpeg) : argumentosDeVideo(d.calidad, d.formato)));
   a.push('--', d.url); // el "--" evita que un link raro se tome como opción
   return a;
+}
+// Lo bajado pasa a la carpeta final sin pisar nada (el mismo video en otra calidad, o uno que ya recortaste): "Tema (2) [id].mp4".
+async function acomodar(d) {
+  const ext = path.extname(d.archivo); const nombre = path.basename(d.archivo, ext);
+  const m = /^(.*?)( \[[^\]]+\])?$/s.exec(nombre);
+  for (let n = 1; ; n++) {
+    const final = path.join(d.destino, `${m[1]}${n > 1 ? ` (${n})` : ''}${m[2] || ''}${ext}`);
+    if (fs.existsSync(final)) continue;
+    // Recién escrito, el antivirus de Windows lo puede tener tomado un momento.
+    for (let i = 0; ; i++) {
+      try { fs.renameSync(d.archivo, final); break; } catch (e) { if (i >= 20 || !/^(EBUSY|EPERM|EACCES)$/.test(e.code || '')) throw e; await new Promise((ok) => setTimeout(ok, 250)); }
+    }
+    d.archivo = final; d.nombre = nombreDe(final);
+    return;
+  }
+}
+function limpiarTrabajo(d) { if (d.destino && d.trabajo) { try { fs.rmSync(path.join(d.destino, d.trabajo), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {} } }
+// Restos de una descarga que se cortó porque se cerró Jarvis.
+function limpiarRestos(destino) {
+  try { for (const n of fs.readdirSync(destino)) if (n.startsWith(EN_CURSO)) fs.rmSync(path.join(destino, n), { recursive: true, force: true }); } catch {}
 }
 
 // Los errores de yt-dlp, dichos en castellano y con qué hacer.
@@ -182,6 +215,9 @@ async function correr(d) {
     const carpeta = d.carpeta || carpetaDestino();
     d.destino = d.modo === 'audio' ? path.join(carpeta, 'Audio') : carpeta;
     d.empezo = Date.now();
+    limpiarRestos(d.destino);
+    d.trabajo = `${EN_CURSO}${d.id}-${d.empezo.toString(36)}`;
+    fs.mkdirSync(path.join(d.destino, d.trabajo), { recursive: true });
     // En Windows, yt-dlp escribe los nombres con la codificación de la consola: un título con acentos o emojis (los de X/Twitter)
     // llegaba cambiado y el archivo "no aparecía". Se le pide UTF-8.
     proceso = spawn(ytdlp, argumentos(d, carpeta, ffmpeg), { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' } });
@@ -205,11 +241,18 @@ async function correr(d) {
   proceso.stdout.on('data', lineas);
   proceso.stderr.on('data', (t) => { errores += t; if (errores.length > 6000) errores = errores.slice(-6000); });
   proceso.on('error', (e) => terminar(d, `No pude ejecutar yt-dlp (${e.message}).`));
-  proceso.on('close', (codigo) => {
-    if (!activa || activa !== d) return;
+  proceso.on('close', async (codigo) => {
+    if (!activa || activa !== d) { limpiarTrabajo(d); return; }
     if (codigo === 0 && !(d.archivo && existe(d.archivo))) { const hallado = buscarBajado(d); if (hallado) { d.archivo = hallado; d.nombre = nombreDe(hallado); } }
-    if (codigo === 0 && d.archivo && existe(d.archivo)) terminar(d, '');
-    else if (codigo === 0) terminar(d, 'yt-dlp terminó pero no encuentro el archivo.');
+    if (codigo === 0 && d.archivo && existe(d.archivo)) {
+      let error = '';
+      try { await acomodar(d); } catch (e) { error = `Lo bajé pero no pude dejarlo en la carpeta (${e.code || e.message}).`; }
+      if (!error) limpiarTrabajo(d);
+      if (activa === d) terminar(d, error);
+      return;
+    }
+    limpiarTrabajo(d);
+    if (codigo === 0) terminar(d, 'yt-dlp terminó pero no encuentro el archivo.');
     else terminar(d, explicar(errores));
   });
 }
@@ -218,7 +261,7 @@ async function correr(d) {
 const EXT_BAJADA = /\.(mp4|mkv|webm|mov|m4a|mp3|opus|ogg|wav|flac|aac)$/i;
 function buscarBajado(d) {
   try {
-    const dir = d.destino || (d.archivo ? path.dirname(d.archivo) : '');
+    const dir = d.destino && d.trabajo ? path.join(d.destino, d.trabajo) : d.destino || (d.archivo ? path.dirname(d.archivo) : '');
     if (!dir) return '';
     const nombres = fs.readdirSync(dir).filter((n) => EXT_BAJADA.test(n) && !/\.part$|\.f\d+\./i.test(n));
     if (d.idVideo) { const n = nombres.find((x) => x.includes(`[${d.idVideo}]`)); if (n) return path.join(dir, n); }
@@ -234,12 +277,16 @@ function siguiente() {
 // Empieza (o pone en cola) una descarga. Devuelve enseguida lo que Jarvis dice; el aviso del final sale por `avisar`.
 // `carpeta` cambia dónde queda (lo usa el celular: una carpeta temporal que se borra cuando el celular se lo llevó).
 const iniciar = async (o) => (await encolar(o)).texto;
-async function encolar({ modo = 'video', calidad = '', url = '', carpeta = '', para = 'pc' } = {}) {
+async function encolar({ modo = 'video', calidad = '', formato = '', calidadAudio = '', tapa, url = '', carpeta = '', para = 'pc' } = {}) {
   const m = modo === 'audio' ? 'audio' : 'video';
-  const q = CALIDADES.includes(String(calidad)) ? String(calidad) : (CALIDADES.includes(String(cfg().calidad)) ? String(cfg().calidad) : '1080');
+  const c = cfg();
+  const q = opcion(['1080', ...CALIDADES], calidad, c.calidad);
+  // Al celular siempre MP4 o MP3, que abre cualquier teléfono; en la PC, lo elegido en Descargas.
+  const alCelular = para === 'celular';
+  const f = m === 'audio' ? opcion(FORMATOS_AUDIO, formato, alCelular ? 'mp3' : c.formatoAudio) : opcion(FORMATOS_VIDEO, formato, alCelular ? 'mp4' : c.formato);
   const link = await enlaceDeLoQueMira(url);
   if (!(await buscarYtdlp())) throw new Error('No encuentro yt-dlp. Instalalo, o indicá dónde está en Ajustes → Descargas (también podés dejar que Jarvis lo baje).');
-  const d = { id: ++numero, url: link, modo: m, calidad: q, estado: 'espera', pct: 0, nombre: '', archivo: '', error: '', cuando: Date.now(), carpeta: carpeta || '', para: para === 'celular' ? 'celular' : 'pc' };
+  const d = { id: ++numero, url: link, modo: m, calidad: q, formato: f, calidadAudio: opcion(CALIDADES_AUDIO, calidadAudio, c.calidadAudio), tapa: tapa === undefined ? !alCelular && !!c.tapa : !!tapa, estado: 'espera', pct: 0, nombre: '', archivo: '', error: '', cuando: Date.now(), carpeta: carpeta || '', para: para === 'celular' ? 'celular' : 'pc' };
   cola.push(d);
   const lugar = (activa ? 1 : 0) + cola.length;
   alCambiar(estado());
@@ -343,4 +390,4 @@ async function actualizar() {
   return `Listo, yt-dlp pasó de ${antes || '?'} a ${nueva || 'la última'}${propia ? '' : ' (bajé la oficial a la carpeta de Jarvis y uso esa)'}.`;
 }
 
-module.exports = { configurar, iniciar, encolar, buscar, cancelar, estado, buscarYtdlp, version, bajarYtdlp, actualizar, revisarVersion, masNueva, carpetaBase, carpetaDestino, dentroDeCarpeta, enlaceDeLoQueMira, enlaceDeTexto, explicar, argumentos, CALIDADES, _pruebas: { nombreDe } };
+module.exports = { configurar, iniciar, encolar, buscar, cancelar, estado, buscarYtdlp, version, bajarYtdlp, actualizar, revisarVersion, masNueva, carpetaBase, carpetaDestino, dentroDeCarpeta, enlaceDeLoQueMira, enlaceDeTexto, explicar, argumentos, CALIDADES, FORMATOS_VIDEO, FORMATOS_AUDIO, CALIDADES_AUDIO, _pruebas: { nombreDe } };

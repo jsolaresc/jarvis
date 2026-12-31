@@ -377,7 +377,7 @@ function reglaDescargas(t) {
   const OBJ = '(?:video|videito|reel|reels|short|shorts|tiktok|tuit|tweet|post|link|enlace|stream|clip)';
   const AUD = '(?:audio|mp3|sonido|musica|cancion|tema)';
   const FIN = '(?: por favor| ahora| nomas)?';
-  const calidad = (x) => { const q = /\b(1080|720)p?\b/.exec(x || ''); return q ? q[1] : /\b(mejor|maxima|alta|hd|full hd)\b/.test(x || '') ? 'mejor' : ''; };
+  const calidad = (x) => { const q = /\b(2160|1440|1080|720|480|360)p?\b/.exec(x || ''); return q ? q[1] : /\b4 ?k\b/.test(x || '') ? '2160' : /\b2 ?k\b/.test(x || '') ? '1440' : /\b(mejor|maxima|alta|hd|full hd)\b/.test(x || '') ? 'mejor' : ''; };
   let m;
   // Audio: "descargá el audio de este video", "descargá este mp3", "bajame el mp3 de este link", "descargá la canción".
   m = new RegExp(`^${DESCARGA} (?:${ESTE} )?${AUD}(?: (?:de|del|desde) (?:(?:${ESTE} )?${OBJ}|esto|eso))?${FIN}$`).exec(t)

@@ -48,6 +48,7 @@ const acceso = require('./acceso');
 const expresion = require('./expresion');
 acceso.configurar({ alCambiar: () => { try { publicarEstado(); } catch {} if (ajustes && !ajustes.isDestroyed()) ajustes.webContents.send('acceso', acceso.resumen()); } });
 const descargas = require('./descargas');
+const explorar = require('./explorar');
 
 const ANCHO = 380; // tamaño de la ventana del notch (la pastilla y el panel viven adentro)
 const ALTO = 660;
@@ -787,10 +788,11 @@ descargas.configurar({
     if (v && v.navegador && v.url) return v.url;
     return { url: '', titulo: v && v.navegador ? v.titulo : '', nota: !v ? 'No pude consultar qué ventana tenías al frente.' : v.navegador ? `Vi tu ${v.proceso}, pero no pude leer la barra de direcciones.` : `Lo que tenías al frente era ${v.proceso}, no un navegador.` };
   },
-  portapapeles: () => clipboard.readText(),
+  portapapeles: () => clipboard.readText(), // promesa: Electron lo lee sin trabar
 });
 manejar('descargas:estado', async () => ({ ...descargas.estado(), ytdlp: await descargas.buscarYtdlp(), version: await descargas.version() }));
-manejar('descargas:iniciar', (p) => descargas.iniciar({ modo: p && p.modo, calidad: p && p.calidad, url: p && p.url }));
+manejar('descargas:iniciar', (p = {}) => descargas.iniciar({ modo: p.modo, calidad: p.calidad, formato: p.formato, calidadAudio: p.calidadAudio, tapa: p.tapa, url: p.url }));
+manejar('descargas:copiado', async () => descargas.enlaceDeTexto(await clipboard.readText()));
 manejar('descargas:cancelar', () => descargas.cancelar());
 manejar('descargas:alCelular', (p) => {
   const url = String((p && p.url) || '').trim();
@@ -806,10 +808,29 @@ manejar('descargas:abrir', async (ruta) => { if (!descargas.dentroDeCarpeta(ruta
 manejar('descargas:mostrar', (ruta) => { if (!descargas.dentroDeCarpeta(ruta)) throw new Error('Ese archivo no está en Descargas.'); shell.showItemInFolder(ruta); return true; });
 manejar('clips:lista', () => clips.listar(Infinity, { todo: true })); // videos y canciones: la pantalla de Clips los muestra de a páginas
 manejar('clips:onda', (archivo) => clips.onda(archivo));
-// Un video o una canción de cualquier carpeta, elegido a mano: se recorta en su lugar.
-manejar('clips:elegirArchivo', async () => {
-  const r = await dialog.showOpenDialog(ajustes && !ajustes.isDestroyed() ? ajustes : undefined, { title: 'Elegí una canción o un video', defaultPath: app.getPath('downloads'), properties: ['openFile'], filters: [{ name: 'Canciones y videos', extensions: ['mp3', 'm4a', 'aac', 'ogg', 'opus', 'wav', 'flac', 'mp4', 'webm', 'mkv'] }] });
-  return r.canceled || !r.filePaths[0] ? null : clips.abrirDeAfuera(r.filePaths[0]);
+// Videos y canciones de cualquier carpeta, elegidos a mano: se editan en su lugar.
+manejar('clips:elegirArchivos', async (tipo) => {
+  const audios = ['mp3', 'm4a', 'aac', 'ogg', 'opus', 'wav', 'flac']; const videos = ['mp4', 'webm', 'mkv', 'mov', 'm4v', 'avi'];
+  const r = await dialog.showOpenDialog(ajustes && !ajustes.isDestroyed() ? ajustes : undefined, { title: tipo === 'audio' ? 'Elegí canciones' : 'Elegí videos', properties: ['openFile', 'multiSelections'], filters: [tipo === 'audio' ? { name: 'Canciones y audios', extensions: audios } : { name: 'Videos', extensions: videos }] });
+  return r.canceled ? [] : r.filePaths.map((x) => clips.abrirDeAfuera(x));
+});
+// Clips → Carpetas de la PC: el mismo explorador que tiene el celular, con lo que se puede editar.
+explorar.configurar({ raices: () => {
+  const c = leerConfig(); const de = (n) => { try { return app.getPath(n); } catch { return ''; } };
+  return [
+    { id: 'clips', nombre: 'Clips', ruta: c.clips.carpeta }, { id: 'jarvis', nombre: 'Descargas de Jarvis', ruta: descargas.carpetaBase() },
+    { id: 'descargas', nombre: 'Descargas', ruta: de('downloads') }, { id: 'videos', nombre: 'Videos', ruta: de('videos') }, { id: 'musica', nombre: 'Música', ruta: de('music') },
+    { id: 'escritorio', nombre: 'Escritorio', ruta: de('desktop') }, { id: 'imagenes', nombre: 'Imágenes', ruta: de('pictures') }, { id: 'documentos', nombre: 'Documentos', ruta: de('documents') },
+    ...(Array.isArray(c.clips.carpetasMias) ? c.clips.carpetasMias : []).map((ruta) => ({ id: `mia:${ruta}`, nombre: path.basename(ruta) || ruta, ruta, mia: true })),
+  ];
+}, sirve: clips.esMedio });
+manejar('explorar:raices', () => explorar.raices());
+manejar('explorar:lista', ({ id, sub }) => explorar.listar(id, sub));
+manejar('explorar:miniatura', async ({ id, ruta }) => { const jpg = await miniaturaPC(explorar.resolver(id, ruta)); return jpg ? `data:image/jpeg;base64,${jpg.toString('base64')}` : ''; });
+manejar('explorar:editar', (archivos) => archivos.map(({ id, ruta }) => clips.abrirDeAfuera(explorar.resolver(id, ruta))));
+manejar('explorar:elegirCarpeta', async () => {
+  const r = await dialog.showOpenDialog(ajustes && !ajustes.isDestroyed() ? ajustes : undefined, { title: 'Sumar una carpeta a Clips', properties: ['openDirectory'] });
+  return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
 });
 manejar('clips:miniatura', (archivo) => clips.miniatura(archivo));
 manejar('clips:abrir', async (archivo) => {

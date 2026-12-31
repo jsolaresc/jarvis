@@ -598,7 +598,7 @@ async function terminarGrabacion() {
 function finDeTrozos() { if (grabacion && grabacion.alCerrar) grabacion.alCerrar(); }
 
 // ---------- Los clips ya guardados (para verlos y mandarlos desde Ajustes) ----------
-const esVideo = (n) => /\.(mp4|webm|mkv)$/i.test(n) && !/\.parte\./i.test(n);
+const esVideo = (n) => /\.(mp4|webm|mkv|mov|m4v|avi)$/i.test(n) && !/\.parte\./i.test(n);
 const esAudio = (n) => /\.(mp3|m4a|aac|ogg|opus|wav|flac)$/i.test(n) && !/\.parte\./i.test(n);
 const esMedio = (n) => esVideo(n) || esAudio(n);
 // Solo se toca lo que está dentro de la carpeta de clips o la de Descargas (que se puede poner en otro lado), más lo que la
@@ -630,7 +630,7 @@ function listar(limite = 30, { todo = false } = {}) {
     try { entradas = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
     for (const e of entradas) {
       const ruta = path.join(dir, e.name);
-      if (e.isDirectory()) { if (nivel < 2) mirar(ruta, nivel + 1, base, prefijo); continue; }
+      if (e.isDirectory()) { if (nivel < 2 && !e.name.startsWith('.jarvis-')) mirar(ruta, nivel + 1, base, prefijo); continue; }
       if (!e.isFile() || !(todo ? esMedio(e.name) : esVideo(e.name)) || vistos.has(path.resolve(ruta))) continue;
       if (enDescargas && /\.(f\d+|temp)\.\w+$/i.test(e.name)) continue; // lo que yt-dlp todavía está armando
       try {
@@ -1289,7 +1289,7 @@ const ultimo = () => ultimoClip;
 module.exports = {
   asegurarFfmpeg, rutaFfmpeg, correrFfmpeg: correr, duracionDe,
   aLaPapelera, deshacerBorrado, finalizarBorrados, SUFIJO_BORRANDO,
-  matarFfmpeg, pausarPorBloqueo, listar, abrirDeAfuera, onda, esAudio, miniatura, cuadroDe, medidas, argumentosDeMontaje, validarMontaje, dentroDeCarpeta, enviarGuardado, renombrar, recortar, enviarRecorte,
+  matarFfmpeg, pausarPorBloqueo, listar, abrirDeAfuera, onda, esAudio, esMedio, miniatura, cuadroDe, medidas, argumentosDeMontaje, validarMontaje, dentroDeCarpeta, enviarGuardado, renombrar, recortar, enviarRecorte,
   deshacerRecorte, terminarRecortesPendientes, enCarpeta, marcarFavorito, VELOCIDADES, transformar, vistaPrevia, TRANSFORMACIONES, SUFIJO_DESHACER,
   configurar, usarAtajos, sincronizar, apagar, guardar, guardarYAvisar, capturar, capturarYAvisar, capturaParaEnviar, ultimaDeCaptura, marcarPedidoDeVoz, olvidarPedido, finDelPedido, elegirPedazos, silenciarJarvis, jarvisHabla, mudosEnLinea, argumentosDeUnion, _reiniciarJarvis: () => { intervalosJarvis = []; jarvisDesde = 0; }, prepararParaEnviar, empezarGrabacion, cancelarGrabacion, pausarGrabacion, terminarGrabacion,
   recibirPedazo, recibirTrozo, finDeTrozos, recibirEstado, capturaCortada, estado, ultimo, registrarAtajo, permitidoAhora,

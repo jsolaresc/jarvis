@@ -3267,6 +3267,65 @@ prueba('yt-dlp: el link va después de "--" y los audios a su subcarpeta', () =>
   assert.ok(!v.includes('-x') && v.includes('--ffmpeg-location'));
 });
 
+prueba('descargas: formato y calidad elegidos, sin pisar lo que ya estaba ni dejar nada a medias', async () => {
+  const descargas = require('../src/main/descargas');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jdl-op-'));
+  const args = (d) => descargas.argumentos({ url: 'https://a.b/c', ...d }, dir, '/x/ffmpeg').join(' ');
+  assert.match(args({ modo: 'video', calidad: '480', formato: 'mp4' }), /height<=480.*-S vcodec:h264,res.*--merge-output-format mp4/);
+  assert.match(args({ modo: 'video', calidad: '2160', formato: 'mp4' }), /height<=2160.*-S res,vcodec:h264/, 'en 4K manda la resolución');
+  assert.match(args({ modo: 'video', calidad: 'mejor', formato: 'mkv' }), /-f bv\*\+ba\/b --merge-output-format mkv --remux-video mkv/);
+  assert.match(args({ modo: 'video', calidad: '720', formato: 'webm' }), /ext=webm.*webm\/mkv/);
+  assert.match(args({ modo: 'audio', formato: 'm4a', calidadAudio: '192', tapa: true }), /--audio-format m4a --audio-quality 192K .*--embed-thumbnail/);
+  assert.match(args({ modo: 'audio', formato: 'original' }), /--audio-format best/);
+  assert.ok(!/embed/.test(args({ modo: 'audio', formato: 'wav', tapa: true })), 'el WAV no lleva tapa');
+  const falso = path.join(dir, 'yt-dlp.js');
+  fs.writeFileSync(falso, `#!/usr/bin/env node
+const a = process.argv.slice(2); if (a[0] === '--version') { console.log('1'); process.exit(0); }
+const o = a[a.indexOf('-o') + 1].replace('%(title).150B', 'Tema').replace('%(id)s', 'x').replace('%(ext)s', 'mp4');
+require('fs').writeFileSync(o, a.join(' '));
+if (a.join(' ').includes('falla')) { require('fs').writeFileSync(o + '.part', ''); console.error('ERROR: Video unavailable'); process.exit(1); }
+console.log('JARVIS-ARCHIVO:' + o);`);
+  fs.chmodSync(falso, 0o755);
+  const antes = process.env.JARVIS_YTDLP; process.env.JARVIS_YTDLP = falso;
+  const previo = config.leerConfig();
+  config.guardarConfig({ ...previo, descargas: { ...previo.descargas, calidad: '480', formato: 'mkv' } });
+  descargas.configurar({ avisar: () => {}, ffmpeg: async () => null });
+  const bajar = async (o) => { const r = await descargas.encolar({ url: 'https://a.b/c', carpeta: dir, ...o }); for (let i = 0; i < 60 && !['listo', 'error'].includes(descargas.buscar(r.id).estado); i++) await new Promise((ok) => setTimeout(ok, 100)); return descargas.buscar(r.id); };
+  try {
+    await descargas.buscarYtdlp({ olvidar: true });
+    const uno = await bajar({ calidad: '1080' });
+    assert.deepStrictEqual([uno.archivo, uno.calidad, uno.formato], [path.join(dir, 'Tema [x].mp4'), '1080', 'mkv'], 'lo que no se dice sale de lo último elegido');
+    fs.writeFileSync(uno.archivo, 'recortado');
+    const dos = await bajar({});
+    assert.deepStrictEqual([path.basename(dos.archivo), dos.nombre, dos.calidad], ['Tema (2) [x].mp4', 'Tema (2)', '480']);
+    assert.strictEqual(fs.readFileSync(uno.archivo, 'utf8'), 'recortado', 'no pisa el que ya estaba');
+    const cel = await bajar({ para: 'celular' });
+    assert.strictEqual(cel.formato, 'mp4', 'al celular va en MP4');
+    assert.strictEqual((await bajar({ url: 'https://a.b/falla' })).estado, 'error');
+    await new Promise((ok) => setTimeout(ok, 200));
+    assert.ok(!fs.readdirSync(dir).some((n) => n.startsWith('.jarvis-')), 'no quedan carpetas de trabajo');
+  } finally { config.guardarConfig(previo); process.env.JARVIS_YTDLP = antes || ''; if (!antes) delete process.env.JARVIS_YTDLP; await descargas.buscarYtdlp({ olvidar: true }); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+prueba('clips: carpetas de la PC muestra solo lo que se puede editar y no sale de ellas', () => {
+  const explorar = require('../src/main/explorar'); const clips = require('../src/main/clips');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'jex-'));
+  fs.mkdirSync(path.join(base, 'Videos', 'Viaje'), { recursive: true });
+  for (const n of ['a.MOV', 'tema.mp3', 'notas.txt', '.oculto.mp4']) fs.writeFileSync(path.join(base, 'Videos', n), 'x');
+  fs.writeFileSync(path.join(base, 'Videos', 'Viaje', 'playa.mp4'), 'x');
+  explorar.configurar({ raices: () => [{ id: 'v', nombre: 'Videos', ruta: path.join(base, 'Videos') }, { id: 'otra', nombre: 'Repetida', ruta: path.join(base, 'Videos') }, { id: 'no', nombre: 'No existe', ruta: path.join(base, 'nada') }, { id: 'mia', nombre: 'Disco', ruta: path.join(base, 'disco'), mia: true }], sirve: clips.esMedio });
+  try {
+    assert.deepStrictEqual(explorar.raices().map((r) => [r.id, r.falta]), [['v', false], ['mia', true]]);
+    const l = explorar.listar('v');
+    assert.deepStrictEqual(l.carpetas, [{ nombre: 'Viaje', ruta: 'Viaje' }]);
+    assert.deepStrictEqual(l.archivos.map((x) => x.nombre).sort(), ['a.MOV', 'tema.mp3']);
+    assert.strictEqual(explorar.listar('v', 'Viaje').archivos[0].ruta, 'Viaje/playa.mp4');
+    assert.strictEqual(explorar.resolver('v', 'Viaje/playa.mp4'), path.join(base, 'Videos', 'Viaje', 'playa.mp4'));
+    assert.throws(() => explorar.resolver('v', '../../etc/passwd'), /fuera de la carpeta/);
+    assert.throws(() => explorar.listar('mia'), /No pude abrir/);
+  } finally { fs.rmSync(base, { recursive: true, force: true }); }
+});
+
 prueba('descarga para el celular: queda en su carpeta propia y se la sigue por número', async () => {
   const descargas = require('../src/main/descargas');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jdl-cel-'));
@@ -3332,6 +3391,9 @@ prueba('si no se puede leer la pestaña, el aviso dice qué vio Jarvis y se usa 
   let copiado = '';
   descargas.configurar({ enlace: async () => ({ url: '', nota: 'Lo que tenías al frente era Jarvis, no un navegador.' }), portapapeles: () => copiado });
   await assert.rejects(descargas.enlaceDeLoQueMira(''), /al frente era Jarvis.*portapapeles está vacío.*Copialo/s);
+  descargas.configurar({ portapapeles: async () => 'https://youtu.be/abc123' }); // Electron lo devuelve como promesa
+  assert.equal(await descargas.enlaceDeLoQueMira(''), 'https://youtu.be/abc123');
+  descargas.configurar({ portapapeles: () => copiado });
   copiado = 'https://youtu.be/abc123';
   assert.strictEqual(await descargas.enlaceDeLoQueMira(''), 'https://youtu.be/abc123');
   copiado = 'mirá esto https://www.youtube.com/watch?v=Zgdufz). gracias';

@@ -61,7 +61,7 @@ function herramientas() {
     funcion('anotar', 'Nota; con hora o minutos avisa. contexto=true si dice "esto"/"este video".',
       { texto: cadena('La nota.'), minutos: numero('Aviso en N minutos.'), hora: cadena('Aviso a HH:MM.'), contexto: { type: 'boolean' } }, ['texto']),
     funcion('descargar', 'Descarga el video o el audio de lo que mira en el navegador.',
-      { modo: cadena('', ['video', 'audio', 'cancelar']), calidad: cadena('Si la nombra.', ['720', '1080', 'mejor']), url: cadena('Si dictó un link.') }, ['modo']),
+      { modo: cadena('', ['video', 'audio', 'cancelar']), calidad: cadena('Si la nombra.', ['360', '480', '720', '1080', '1440', '2160', 'mejor']), url: cadena('Si dictó un link.') }, ['modo']),
     funcion('reproducir_musica', 'MÚSICA en YouTube Music (series/películas: ver_contenido). Sin busqueda = Supermix.',
       { busqueda: cadena('Canción, artista o género.'), dispositivo: cadena('Solo si nombra otro aparato.') }),
     funcion('buscar_en_internet', 'Busca en internet datos actuales o dudosos (noticias, resultados, precios).',
